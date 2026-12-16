@@ -97,7 +97,27 @@ Defects are reported to the owner as a message or comment, not by editing their 
 | Sonali G | Engine 4 – Testing | Writes and runs tests, keeps defect log and reports |
 
 ## 12. Open items
+Answered (from the Engine 2 code, December 2026):
+- Reliability = 0.5 x completion% + 0.5 x (rating x 20). Fewer than 3 finished pickups gives 50.
+- Availability = the dealer works on the weekday of the seller's preferred date.
+- Tie-break after distance = lower dealer id.
+- Weight limit: above 0 and at most 1000 kg (provisional). Search distance: 1 to 50 km (fixed).
+- Mismatch limit: flagged only when the difference is above 10% (provisional).
+
+Still open:
 - Professor: is the concurrency test compulsory? Does testing count as a fourth engine?
-- Riya: exact reliability formula, availability data, tie-break after distance, function names to test.
-- Limits to confirm: weight range, search distance range, photo type and size.
-- Mismatch limit of 10% is provisional.
+- Riya: a dealer with 3 or more pickups and no rating gets 50 for the rating half. Is that final?
+- Riya: should zero matching dealers also show the "few dealers" warning (BR-22)?
+- Riya: duplicate check rounding. 7.5 kg and 12.5 kg both become 10 kg, and pins close to a 3-decimal boundary can land in different groups. Is that accepted?
+- Riya: what makes sure the payment gate is checked before a request is saved as Paid?
+- Riya: where is the official business-rule (BR) list?
+- Ananya and Tanushree: photo type and size limits.
+- Ananya: database code, needed for the concurrency test.
+- Tanushree: ranking, request and weight screens, needed for the remaining Jest tests.
+
+## 13. Current status (16 December 2026)
+- Backend tests: 227 passed (40 written by Engine 2, 187 written by Engine 4).
+- Coverage of Backend/app measured with the Engine 4 tests only: 100% of lines (320 of 320). The target was 70%. Line coverage shows that every line ran, not that every behaviour is correct. Branch coverage has not been measured, and the database and screens are not covered yet.
+- Frontend tests: 36 passed (access control, login state, route map).
+- All 20 planned scenarios have tests. No defects have been found so far.
+- Not done yet: concurrency test, tests for the ranking, request and weight screens, pretend-data timing runs.
