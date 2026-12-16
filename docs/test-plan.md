@@ -115,8 +115,9 @@ Still open:
 - Ananya: database code, needed for the concurrency test.
 - Tanushree: ranking, request and weight screens, needed for the remaining Jest tests.
 
-## 13. Current status (12 December 2026)
-- Backend tests: 147 passed (40 written by Engine 2, 107 written by Engine 4).
+## 13. Current status (16 December 2026)
+- Backend tests: 227 passed (40 written by Engine 2, 187 written by Engine 4).
+- Coverage of Backend/app measured with the Engine 4 tests only: 100% of lines (320 of 320). The target was 70%. Line coverage shows that every line ran, not that every behaviour is correct. Branch coverage has not been measured, and the database and screens are not covered yet.
 - Frontend tests: 36 passed (access control, login state, route map).
 - All 20 planned scenarios have tests. No defects have been found so far.
-- Not done yet: concurrency test, tests for the ranking, request and weight screens, coverage measurement, pretend-data timing runs.
+- Not done yet: concurrency test, tests for the ranking, request and weight screens, pretend-data timing runs.

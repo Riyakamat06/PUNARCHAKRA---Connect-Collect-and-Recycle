@@ -74,9 +74,18 @@ Status values: Passed, Partly passed, Blocked, Failed.
 | AC-01 | Each role (seller, dealer, admin) can open only its own area; nobody can open one without logging in; unknown addresses go to login | Extra | ProtectedRoute.test.jsx, AppRoutes.test.jsx | Passed |
 | AC-02 | Login stores one current user, logout clears it, a second login replaces the first | Extra | AuthContext.test.jsx | Passed |
 
-## 8. Summary
-- Rules listed: 40
-- Passed: 35, Partly passed: 1, Blocked: 4, Failed: 0
+## 8. Input checks and interface contract (Engine 2)
+| Rule ID | Rule | Scenario | Test file | Status |
+|---|---|---|---|---|
+| IC-01 | A listing is refused at once when the weight is not above 0 and at most 1000 kg, the search distance is not 1 to 50 km, the category is not one of the five, or the pin is off the map; values exactly on the limits are accepted | Extra | test_validation.py | Passed |
+| IC-02 | A dealer is refused at once when radius or capacity is not above 0, a rate is not above 0 or has an unknown category, an open day is not 0 to 6, pickups are negative, completion is not 0 to 100, or the rating is not 1 to 5 | Extra | test_validation.py | Passed |
+| IC-03 | Every error has an agreed code and HTTP status: 400 wrong input, 403 role not allowed, 409 rule or state conflict | Extra | test_validation.py | Passed |
+| IC-04 | The error body has the shape success, code, message, details | Extra | test_validation.py | Passed |
+| IC-05 | The search result can be sent to the screens as plain data (list, counts, warnings, two screen flags) and as JSON | Extra | test_validation.py | Passed |
+
+## 9. Summary
+- Rules listed: 45
+- Passed: 40, Partly passed: 1, Blocked: 4, Failed: 0
 - Blocked rules need the database code (Engine 1) or screens that are not built yet (Engine 3).
 - Rule IDs BR-21 and BR-22 come from the Engine 2 code. The official BR list is still to be received from Engine 2.
 - My own earlier IDs BR-01 to BR-04 were renamed OR-01 to OR-04 so they do not clash with the official BR numbers.
