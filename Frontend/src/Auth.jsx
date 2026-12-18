@@ -22,7 +22,6 @@ function Auth({ onBack, onLogin }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-
     setError('');
 
     if (!email.trim() || !password.trim()) {
