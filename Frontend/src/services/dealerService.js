@@ -1,81 +1,19 @@
-import api from './api'
 
-// Get dealer profile
-export const getDealerProfile = async () => {
-  try {
-    const response = await api.get('/dealer/profile')
-    return response.data
-  } catch (error) {
-    throw error.response?.data || error
-  }
-}
+import api from './api';
 
-// Update dealer profile
-export const updateDealerProfile = async (profileData) => {
-  try {
-    const response = await api.put('/dealer/profile', profileData)
-    return response.data
-  } catch (error) {
-    throw error.response?.data || error
-  }
-}
+const send = (method, path, body) =>
+  api(path, { method, body: JSON.stringify(body ?? {}) });
 
-// Get available pickup requests
-export const getDealerRequests = async () => {
-  try {
-    const response = await api.get('/dealer/requests')
-    return response.data
-  } catch (error) {
-    throw error.response?.data || error
-  }
-}
+// Dealer profile (fields: see /dealer/profile in /docs)
+export const getDealerProfile = () => api('/dealer/profile');
+export const saveDealerProfile = (payload) => send('POST', '/dealer/profile', payload);
 
-// Accept a pickup request
-export const acceptRequest = async (requestId) => {
-  try {
-    const response = await api.patch(
-      `/dealer/requests/${requestId}/accept`
-    )
-    return response.data
-  } catch (error) {
-    throw error.response?.data || error
-  }
-}
+// Rates per material (fields: see PUT /dealer/rates in /docs)
+export const saveRates = (payload) => send('PUT', '/dealer/rates', payload);
 
-// Reject a pickup request
-export const rejectRequest = async (requestId) => {
-  try {
-    const response = await api.patch(
-      `/dealer/requests/${requestId}/reject`
-    )
-    return response.data
-  } catch (error) {
-    throw error.response?.data || error
-  }
-}
+// Requests sent to this dealer
+export const getDealerRequests = () => api('/dealer/requests');
 
-// Submit a counter offer
-export const submitCounterOffer = async (requestId, offerData) => {
-  try {
-    const response = await api.post(
-      `/dealer/requests/${requestId}/counter-offer`,
-      offerData
-    )
-    return response.data
-  } catch (error) {
-    throw error.response?.data || error
-  }
-}
-
-// Confirm actual pickup weight
-export const confirmPickupWeight = async (requestId, weightData) => {
-  try {
-    const response = await api.post(
-      `/dealer/requests/${requestId}/weight`,
-      weightData
-    )
-    return response.data
-  } catch (error) {
-    throw error.response?.data || error
-  }
-}
+// accept, reject, counter, pickup. Use the exact action name from /docs.
+export const requestAction = (requestId, action, payload) =>
+  send('POST', `/requests/${requestId}/${action}`, payload);
