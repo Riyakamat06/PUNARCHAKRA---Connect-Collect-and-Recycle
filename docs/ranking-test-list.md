@@ -77,13 +77,13 @@ Extra: the 12 allowed (move, role) pairs are accepted and the other 135 combinat
 ## 7. Extra tests outside the 20
 - 15 eligible dealers: only 10 are returned, ranks 1 to 10, and "more than top 10" is true.
 - No eligible dealer: empty result, "no dealer found" true, removal counts correct, no error.
-- Soft warnings: fewer than 3 dealers shows BR-22; reliability below 50 shows BR-21; exactly 50 shows none.
+- Soft warnings: 1 or 2 dealers shows BR-22; reliability below 50 shows BR-21; exactly 50 shows none.
 - Min-heap result equals a full sort for 50 pretend dealers.
 - Listing boundaries: weight 0 refused, 1000 accepted, 1000.01 refused; search distance 0.99 refused, 1 and 50 accepted, 50.01 refused; unknown category refused.
 - Distance formula: same point gives 0, and one degree of latitude gives about 111.19 km.
 
 ## 8. Questions for Riya
 - Dealer with 3 or more pickups and no rating gets 50 for the rating half. Is that final?
-- When zero dealers match, should the "few dealers" warning (BR-22) show?
+- Riya, 18 Dec 2026: zero dealers shows no BR-22 warning, only the no dealer found flag. Pending the official BR list.
 - Duplicate check: weights 7.5 kg and 12.5 kg both round to 10 kg. Two pins 20 metres apart can fall into different 3-decimal buckets. Is this accepted?
 - Which step makes sure payment gate and Picked Up to Paid are both checked before Paid is saved?
