@@ -1,0 +1,279 @@
+"""Tests for the repository layer. They run against a REAL MySQL 8.0.16+ database
+that has been loaded with schema.sql, triggers.sql, indexes.sql, seed_dummy_data.sql
+and procedures.sql (in that order). They are skipped if no database is reachable.
+
+Set DB_HOST, DB_PORT, DB_USER, DB_PASSWORD (and DB_NAME) before running:
+    pytest backend/app/repository/tests -v
+
+Seed data used: seller users 2,3,4; admin user 1; dealer 1 = user 5 (Metal 34.00),
+dealer 2 = user 6 (Metal 32.00), dealer 3 = user 7 (Metal 36.00).
+Each test creates its own listings, so tests can be re-run without reloading.
+"""
+import threading
+from datetime import date, time, timedelta
+from decimal import Decimal
+
+import pytest
+
+from app.repository import (
+    DatabaseRuleError, NotAllowedError, accept_request, add_rating, admin_review_weight,
+    cancel_request, create_listing, create_request, dealer_counter, dealer_reject,
+    fetch_candidates, get_ranking_weights, mark_picked_up, record_payment, record_weight,
+    seller_confirm_weight, seller_reject_counter,
+)
+from app.repository.connection import get_connection, transaction
+
+try:
+    get_connection().close()
+except Exception:  # no database -> skip everything in this file
+    pytest.skip("MySQL database not reachable", allow_module_level=True)
+
+SELLER, SELLER2, ADMIN = 2, 3, 1
+D1_USER, D2_USER, D3_USER = 5, 6, 7        # users of dealer 1, 2, 3
+WHEN = dict(preferred_date=date.today() + timedelta(days=2), window_start=time(10, 0), window_end=time(12, 0))
+METAL, EWASTE = 1, 3
+
+
+def new_listing(weight=40, category=METAL, seller=SELLER):
+    return create_listing(seller, category, weight, 15.3640, 75.1235, ["a.jpg"])
+
+
+def row(sql, *params):
+    with transaction() as cur:
+        cur.execute(sql, params)
+        return cur.fetchone()
+
+
+def status_of(request_id):
+    return row("SELECT status FROM requests WHERE request_id=%s", request_id)["status"]
+
+
+def listing_status(listing_id):
+    return row("SELECT status FROM listings WHERE listing_id=%s", listing_id)["status"]
+
+
+def picked_up_request(weight=40, dealer_id=1, dealer_user=D1_USER):
+    """Helper: listing + request accepted by the dealer + picked up. Returns (listing_id, request_id)."""
+    lid = new_listing(weight)
+    rid = create_request(SELLER, lid, dealer_id, **WHEN)
+    accept_request(rid, dealer_user)
+    mark_picked_up(rid, dealer_user)
+    return lid, rid
+
+
+# ------------------------------------------------------------ listings
+def test_listing_needs_1_to_3_photos():
+    with pytest.raises(DatabaseRuleError):
+        create_listing(SELLER, METAL, 10, 15.3, 75.1, [])
+    with pytest.raises(DatabaseRuleError):
+        create_listing(SELLER, METAL, 10, 15.3, 75.1, ["1", "2", "3", "4"])
+    lid = create_listing(SELLER, METAL, 10, 15.3, 75.1, ["1", "2", "3"])
+    assert row("SELECT COUNT(*) AS n FROM listing_photos WHERE listing_id=%s", lid)["n"] == 3
+
+
+def test_listing_weight_limits_and_rollback():
+    with pytest.raises(DatabaseRuleError):
+        create_listing(SELLER, METAL, 0, 15.3, 75.1, ["a.jpg"])
+    with pytest.raises(DatabaseRuleError):
+        create_listing(SELLER, METAL, 5001, 15.3, 75.1, ["a.jpg"])
+    with pytest.raises(DatabaseRuleError):      # a dealer user cannot own a listing
+        create_listing(D1_USER, METAL, 10, 15.3, 75.1, ["a.jpg"])
+
+
+# ------------------------------------------------------- search helpers
+def test_fetch_candidates_returns_expected_fields():
+    found = fetch_candidates(METAL, 15.3647, 75.1240, 20)
+    ids = {d["dealer_id"] for d in found}
+    assert {1, 2, 3} <= ids
+    assert 5 not in ids        # dealer 5 only takes e-waste
+    assert 10 not in ids       # dealer 10 is inactive
+    d1 = next(d for d in found if d["dealer_id"] == 1)
+    assert d1["price_per_kg"] == 34.0 and d1["is_verified"] is True
+    assert d1["distance_km"] < 1.0
+    assert d1["available_days"][:2] == ["MON", "TUE"]
+    assert isinstance(d1["completed_pickups"], int)
+
+
+def test_fetch_candidates_bounding_box_excludes_far_dealers():
+    near = {d["dealer_id"] for d in fetch_candidates(METAL, 15.3647, 75.1240, 1)}
+    wide = {d["dealer_id"] for d in fetch_candidates(METAL, 15.3647, 75.1240, 30)}
+    assert near < wide and 1 in near
+
+
+def test_ranking_weights_for_both_profiles():
+    best = get_ranking_weights("BEST_PRICE")
+    near = get_ranking_weights("NEAREST_TRUSTED")
+    assert best == {"price": 0.4, "availability": 0.25, "reliability": 0.2, "distance": 0.15}
+    assert near["distance"] == 0.35 and round(sum(near.values()), 6) == 1.0
+    with pytest.raises(DatabaseRuleError):
+        get_ranking_weights("CHEAPEST")
+
+
+# ------------------------------------------------------- request rules
+def test_request_hard_rules():
+    lid = new_listing()
+    with pytest.raises(DatabaseRuleError):              # dealer 5 does not take metal
+        create_request(SELLER, lid, 5, **WHEN)
+    with pytest.raises(NotAllowedError):                # not this listing's seller
+        create_request(SELLER2, lid, 1, **WHEN)
+    with pytest.raises(DatabaseRuleError):              # window ends before it starts
+        create_request(SELLER, lid, 1, preferred_date=WHEN["preferred_date"],
+                       window_start=time(12, 0), window_end=time(10, 0))
+    rid = create_request(SELLER, lid, 1, ranking_profile="BEST_PRICE", rank_position=1,
+                         score_snapshot=0.7123, **WHEN)
+    assert row("SELECT price_at_request AS p FROM requests WHERE request_id=%s", rid)["p"] == Decimal("34.00")
+    with pytest.raises(DatabaseRuleError):              # same dealer twice
+        create_request(SELLER, lid, 1, **WHEN)
+
+
+def test_ewaste_needs_verified_dealer():
+    with get_connection() as conn:                      # give unverified dealer 4 an e-waste rate (idempotent)
+        cur = conn.cursor()
+        cur.execute("INSERT IGNORE INTO dealer_materials (dealer_id, category_id) VALUES (4, 3)")
+        cur.execute("INSERT IGNORE INTO dealer_rates (dealer_id, category_id, price_per_kg) VALUES (4, 3, 50)")
+        conn.commit()
+    lid = new_listing(10, category=EWASTE)
+    with pytest.raises(DatabaseRuleError, match="verified"):
+        create_request(SELLER, lid, 4, **WHEN)
+    assert create_request(SELLER, lid, 1, **WHEN)       # verified dealer 1 is fine
+
+
+def test_listing_without_photo_cannot_get_a_request():
+    with transaction() as cur:
+        cur.execute("INSERT INTO listings (seller_id, category_id, est_weight_kg, latitude, longitude) "
+                    "VALUES (%s, %s, 10, 15.3, 75.1)", (SELLER, METAL))
+        lid = cur.lastrowid
+    with pytest.raises(DatabaseRuleError, match="photo"):
+        create_request(SELLER, lid, 1, **WHEN)
+
+
+# --------------------------------------------- accept, counter, cancel
+def test_dealer_accept_uses_request_price_and_cancels_others():
+    lid = new_listing()
+    r1 = create_request(SELLER, lid, 1, **WHEN)
+    r2 = create_request(SELLER, lid, 2, **WHEN)
+    assert accept_request(r1, D1_USER) == Decimal("34.00")
+    assert status_of(r1) == "ACCEPTED" and status_of(r2) == "CANCELLED"
+    assert listing_status(lid) == "ACCEPTED"
+
+
+def test_wrong_person_cannot_accept():
+    lid = new_listing()
+    r1 = create_request(SELLER, lid, 1, **WHEN)
+    with pytest.raises(DatabaseRuleError, match="requested dealer"):
+        accept_request(r1, D2_USER)
+    with pytest.raises(DatabaseRuleError, match="requested dealer"):
+        accept_request(r1, SELLER)
+    with pytest.raises(NotAllowedError):
+        dealer_reject(r1, D2_USER)
+    assert status_of(r1) == "REQUESTED"
+
+
+def test_one_counter_offer_and_seller_accepts_counter_price():
+    lid = new_listing()
+    rid = create_request(SELLER, lid, 3, **WHEN)
+    dealer_counter(rid, D3_USER, 37)
+    with pytest.raises(DatabaseRuleError, match="one counter"):
+        dealer_counter(rid, D3_USER, 40)
+    with pytest.raises(DatabaseRuleError, match="only the seller"):
+        accept_request(rid, D3_USER)                    # the dealer cannot accept their own counter
+    assert accept_request(rid, SELLER) == Decimal("37.00")
+
+
+def test_seller_rejects_counter():
+    rid = create_request(SELLER, new_listing(), 3, **WHEN)
+    dealer_counter(rid, D3_USER, 37)
+    seller_reject_counter(rid, SELLER)
+    assert status_of(rid) == "REJECTED"
+
+
+def test_cancel_accepted_reopens_listing():
+    lid = new_listing()
+    rid = create_request(SELLER, lid, 1, **WHEN)
+    accept_request(rid, D1_USER)
+    with pytest.raises(NotAllowedError):
+        cancel_request(rid, D2_USER)
+    cancel_request(rid, SELLER)
+    assert status_of(rid) == "CANCELLED" and listing_status(lid) == "OPEN"
+    assert accept_request(create_request(SELLER, lid, 2, **WHEN), D2_USER) == Decimal("32.00")
+
+
+# ------------------------------------------- weight, review, payment
+def test_full_flow_with_mismatch_to_payment_and_rating():
+    lid, rid = picked_up_request(weight=40)
+    w = record_weight(rid, D1_USER, 52)                 # 30% over
+    assert w == {"difference_pct": 30.0, "needs_review": True}
+    with pytest.raises(DatabaseRuleError, match="seller has not confirmed"):
+        record_payment(rid, D1_USER)
+    seller_confirm_weight(rid, SELLER, True)
+    with pytest.raises(DatabaseRuleError, match="not approved"):
+        record_payment(rid, D1_USER)                    # >10% still needs the admin
+    with pytest.raises(DatabaseRuleError, match="ADMIN"):
+        admin_review_weight(rid, SELLER, "APPROVED", "I approve")
+    with pytest.raises(DatabaseRuleError):
+        admin_review_weight(rid, ADMIN, "APPROVED", "   ")   # blank note
+    admin_review_weight(rid, ADMIN, "APPROVED", "Scale photo checked")
+    assert record_payment(rid, D1_USER) == Decimal("1768.00")      # 52 x 34.00
+    assert status_of(rid) == "PAID" and listing_status(lid) == "COMPLETED"
+    with pytest.raises(NotAllowedError):
+        add_rating(rid, SELLER2, 5)
+    add_rating(rid, SELLER, 5, "Good dealer")
+    with pytest.raises(DatabaseRuleError):
+        add_rating(rid, SELLER, 4)                      # only one rating per request
+    assert row("SELECT COUNT(*) n FROM audit_log WHERE entity_type='REQUEST' AND entity_id=%s", rid)["n"] >= 8
+
+
+def test_exactly_10_percent_is_not_flagged_and_pays_without_admin():
+    _, rid = picked_up_request(weight=40)
+    assert record_weight(rid, D1_USER, 44) == {"difference_pct": 10.0, "needs_review": False}
+    seller_confirm_weight(rid, SELLER, True)
+    assert record_payment(rid, D1_USER) == Decimal("1496.00")      # 44 x 34.00
+
+
+def test_seller_disagree_forces_review_and_admin_can_cancel():
+    lid, rid = picked_up_request(weight=40)
+    assert record_weight(rid, D1_USER, 41)["needs_review"] is False
+    assert seller_confirm_weight(rid, SELLER, False) == {"needs_review": True}
+    admin_review_weight(rid, ADMIN, "CANCELLED", "Weight not believable")
+    assert status_of(rid) == "CANCELLED" and listing_status(lid) == "OPEN"
+
+
+def test_payment_and_weight_order_rules():
+    lid = new_listing()
+    rid = create_request(SELLER, lid, 1, **WHEN)
+    accept_request(rid, D1_USER)
+    with pytest.raises(DatabaseRuleError):              # not picked up yet
+        record_weight(rid, D1_USER, 40)
+    with pytest.raises(DatabaseRuleError):
+        record_payment(rid, D1_USER)
+    with pytest.raises(DatabaseRuleError, match="Illegal"):   # jump ACCEPTED -> PAID
+        with transaction() as cur:
+            cur.execute("UPDATE requests SET status='PAID' WHERE request_id=%s", (rid,))
+
+
+# ------------------------------------------------------ concurrency
+@pytest.mark.parametrize("round_no", range(5))
+def test_two_dealers_accepting_at_once_only_one_wins(round_no):
+    lid = new_listing()
+    r1 = create_request(SELLER, lid, 1, **WHEN)
+    r2 = create_request(SELLER, lid, 2, **WHEN)
+    barrier = threading.Barrier(2)
+    outcome = {}
+
+    def attempt(name, rid, user):
+        barrier.wait()
+        try:
+            accept_request(rid, user)
+            outcome[name] = "OK"
+        except DatabaseRuleError as err:
+            outcome[name] = err.message
+
+    t1 = threading.Thread(target=attempt, args=("d1", r1, D1_USER))
+    t2 = threading.Thread(target=attempt, args=("d2", r2, D2_USER))
+    t1.start(); t2.start(); t1.join(); t2.join()
+
+    winners = [k for k, v in outcome.items() if v == "OK"]
+    assert len(winners) == 1, outcome
+    loser = "d2" if winners == ["d1"] else "d1"
+    assert "already has an accepted dealer" in outcome[loser]
+    assert row("SELECT COUNT(*) n FROM requests WHERE listing_id=%s AND status='ACCEPTED'", lid)["n"] == 1

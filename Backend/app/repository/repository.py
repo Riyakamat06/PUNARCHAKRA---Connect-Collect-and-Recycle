@@ -1,0 +1,354 @@
+"""Repository functions (Engine 1). Each public function is ONE database transaction:
+it either fully happens or does not happen at all, and writes an audit_log row.
+
+The database is the final guard. Even if a function is called wrongly, the triggers,
+CHECKs and UNIQUE indexes refuse illegal changes and you get a DatabaseRuleError.
+The Python checks here only stop "wrong person" mistakes early with a clear error.
+
+Money is Decimal (never float). Ranking numbers (distance, price used for scoring)
+are returned as float so Engine 2 can calculate with them directly.
+"""
+import math
+from datetime import date, time
+from decimal import ROUND_HALF_UP, Decimal
+
+from .connection import get_connection, transaction
+from .errors import DatabaseRuleError, NotAllowedError, NotFoundError
+
+WEEKDAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
+PROFILES = ("BEST_PRICE", "NEAREST_TRUSTED")
+
+
+# ----------------------------------------------------------------- helpers
+def _money(value):
+    return Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def write_audit(cur, actor_id, action, entity_type, entity_id, details=None):
+    """Append one row to audit_log. Pass the cursor of the running transaction."""
+    cur.execute(
+        "INSERT INTO audit_log (actor_id, action, entity_type, entity_id, details) "
+        "VALUES (%s, %s, %s, %s, %s)",
+        (actor_id, action, entity_type, entity_id, details),
+    )
+
+
+def _load_request(cur, request_id):
+    cur.execute(
+        "SELECT r.request_id, r.listing_id, r.dealer_id, r.status, r.price_at_request, "
+        "       r.counter_price_per_kg, r.agreed_price_per_kg, "
+        "       l.seller_id, l.status AS listing_status, l.est_weight_kg, "
+        "       d.user_id AS dealer_user_id "
+        "FROM requests r "
+        "JOIN listings l ON l.listing_id = r.listing_id "
+        "JOIN dealers  d ON d.dealer_id  = r.dealer_id "
+        "WHERE r.request_id = %s",
+        (request_id,),
+    )
+    row = cur.fetchone()
+    if row is None:
+        raise NotFoundError(f"Request {request_id} not found")
+    return row
+
+
+def _user_role(cur, user_id):
+    cur.execute("SELECT role FROM users WHERE user_id = %s", (user_id,))
+    row = cur.fetchone()
+    return row["role"] if row else None
+
+
+def _require(condition, message):
+    if not condition:
+        raise NotAllowedError(message)
+
+
+def _reopen_listing_if_held(cur, req):
+    """After a cancelled ACCEPTED / PICKED_UP request, free the listing again."""
+    if req["status"] in ("ACCEPTED", "PICKED_UP") and req["listing_status"] == "ACCEPTED":
+        cur.execute("UPDATE listings SET status = 'OPEN' WHERE listing_id = %s", (req["listing_id"],))
+
+
+# ------------------------------------------------------- listings & search
+def create_listing(seller_id, category_id, est_weight_kg, latitude, longitude,
+                   photo_paths, dup_key=None):
+    """Create a listing with 1 to 3 photos in one transaction. Returns listing_id."""
+    if not 1 <= len(photo_paths) <= 3:
+        raise DatabaseRuleError("A listing needs 1 to 3 photos")
+    with transaction() as cur:
+        cur.execute(
+            "INSERT INTO listings (seller_id, category_id, est_weight_kg, latitude, longitude, dup_key) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            (seller_id, category_id, _money(est_weight_kg), latitude, longitude, dup_key),
+        )
+        listing_id = cur.lastrowid
+        for order, path in enumerate(photo_paths, start=1):
+            cur.execute(
+                "INSERT INTO listing_photos (listing_id, photo_path, sort_order) VALUES (%s, %s, %s)",
+                (listing_id, path, order),
+            )
+        write_audit(cur, seller_id, "LISTING_CREATED", "LISTING", listing_id)
+    return listing_id
+
+
+def fetch_candidates(category_id, seller_lat, seller_lon, max_distance_km):
+    """Raw candidate dealers for Engine 2 (ranking). A square 'bounding box' around the
+    seller is used so the (latitude, longitude) index can be used.
+
+    It returns active dealers that accept the category and have a rate, INSIDE the box.
+    It does NOT apply the hard filters (exact distance, service radius, capacity,
+    e-waste verification, availability): those belong to Engine 2, so there is one copy.
+
+    Each dealer is a dict:
+        dealer_id, business_name, latitude, longitude, service_radius_km (float),
+        daily_capacity_kg (float), available_days (list like ['MON','TUE']),
+        is_verified (bool), price_per_kg (float), distance_km (float),
+        completed_pickups (int, status PAID), accepted_requests (int, ACCEPTED/PICKED_UP/PAID),
+        rating_count (int), avg_rating (float or None)
+    """
+    d_lat = max_distance_km / 111.0
+    d_lon = max_distance_km / (111.0 * max(math.cos(math.radians(seller_lat)), 0.01))
+    sql = (
+        "SELECT d.dealer_id, d.business_name, d.latitude, d.longitude, d.service_radius_km, "
+        "       d.daily_capacity_kg, d.available_days, d.is_verified, r.price_per_kg, "
+        "       ROUND(ST_Distance_Sphere(POINT(d.longitude, d.latitude), POINT(%s, %s)) / 1000, 3) AS distance_km, "
+        "       COALESCE(st.paid_count, 0)     AS completed_pickups, "
+        "       COALESCE(st.accepted_count, 0) AS accepted_requests, "
+        "       COALESCE(rt.rating_count, 0)   AS rating_count, "
+        "       rt.avg_rating "
+        "FROM dealers d "
+        "JOIN dealer_materials m ON m.dealer_id = d.dealer_id AND m.category_id = %s "
+        "JOIN dealer_rates     r ON r.dealer_id = d.dealer_id AND r.category_id = %s "
+        "LEFT JOIN (SELECT dealer_id, SUM(status = 'PAID') AS paid_count, "
+        "                  SUM(status IN ('ACCEPTED','PICKED_UP','PAID')) AS accepted_count "
+        "           FROM requests GROUP BY dealer_id) st ON st.dealer_id = d.dealer_id "
+        "LEFT JOIN (SELECT dealer_id, COUNT(*) AS rating_count, AVG(stars) AS avg_rating "
+        "           FROM ratings GROUP BY dealer_id) rt ON rt.dealer_id = d.dealer_id "
+        "WHERE d.is_active = TRUE "
+        "  AND d.latitude  BETWEEN %s AND %s "
+        "  AND d.longitude BETWEEN %s AND %s "
+        "ORDER BY d.dealer_id"
+    )
+    params = (seller_lon, seller_lat, category_id, category_id,
+              seller_lat - d_lat, seller_lat + d_lat, seller_lon - d_lon, seller_lon + d_lon)
+    with transaction() as cur:
+        cur.execute(sql, params)
+        rows = cur.fetchall()
+    result = []
+    for r in rows:
+        days = r["available_days"]
+        days = days if isinstance(days, (set, frozenset, list, tuple)) else str(days).split(",")
+        result.append({
+            "dealer_id": r["dealer_id"],
+            "business_name": r["business_name"],
+            "latitude": float(r["latitude"]),
+            "longitude": float(r["longitude"]),
+            "service_radius_km": float(r["service_radius_km"]),
+            "daily_capacity_kg": float(r["daily_capacity_kg"]),
+            "available_days": sorted(days, key=WEEKDAYS.index),
+            "is_verified": bool(r["is_verified"]),
+            "price_per_kg": float(r["price_per_kg"]),
+            "distance_km": float(r["distance_km"]),
+            "completed_pickups": int(r["completed_pickups"]),
+            "accepted_requests": int(r["accepted_requests"]),
+            "rating_count": int(r["rating_count"]),
+            "avg_rating": None if r["avg_rating"] is None else float(r["avg_rating"]),
+        })
+    return result
+
+
+def get_ranking_weights(profile_name):
+    """Weights of one profile, e.g. {'price': 0.4, 'availability': 0.25, ...}.
+    Raises DatabaseRuleError if the four weights do not add up to 1."""
+    if profile_name not in PROFILES:
+        raise DatabaseRuleError(f"Unknown ranking profile: {profile_name}")
+    with transaction() as cur:
+        cur.execute("SELECT factor_name, weight FROM ranking_weights WHERE profile_name = %s", (profile_name,))
+        rows = cur.fetchall()
+    weights = {r["factor_name"]: Decimal(r["weight"]) for r in rows}
+    if set(weights) != {"price", "availability", "reliability", "distance"}:
+        raise DatabaseRuleError(f"Profile {profile_name} must have exactly the 4 factors")
+    if sum(weights.values()) != Decimal("1"):
+        raise DatabaseRuleError(f"Weights of {profile_name} add up to {sum(weights.values())}, not 1")
+    return {k: float(v) for k, v in weights.items()}
+
+
+# ---------------------------------------------------------------- requests
+def create_request(seller_id, listing_id, dealer_id, preferred_date, window_start, window_end,
+                   ranking_profile=None, rank_position=None, score_snapshot=None):
+    """Seller sends a request to one dealer. The dealer's current rate for the listing's
+    category is saved as price_at_request. Returns request_id. Call it once per dealer."""
+    with transaction() as cur:
+        cur.execute("SELECT seller_id, category_id FROM listings WHERE listing_id = %s", (listing_id,))
+        listing = cur.fetchone()
+        if listing is None:
+            raise NotFoundError(f"Listing {listing_id} not found")
+        _require(listing["seller_id"] == seller_id, "Only the listing's seller can send requests")
+        cur.execute("SELECT price_per_kg FROM dealer_rates WHERE dealer_id = %s AND category_id = %s",
+                    (dealer_id, listing["category_id"]))
+        rate = cur.fetchone()
+        if rate is None:
+            raise DatabaseRuleError("Request refused: dealer does not accept this material")
+        cur.execute(
+            "INSERT INTO requests (listing_id, dealer_id, price_at_request, preferred_date, "
+            "window_start, window_end, ranking_profile, rank_position, score_snapshot) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (listing_id, dealer_id, rate["price_per_kg"], preferred_date, window_start, window_end,
+             ranking_profile, rank_position, score_snapshot),
+        )
+        request_id = cur.lastrowid
+        write_audit(cur, seller_id, "REQUEST_SENT", "REQUEST", request_id, f"dealer {dealer_id}")
+    return request_id
+
+
+def dealer_reject(request_id, dealer_user_id):
+    with transaction() as cur:
+        req = _load_request(cur, request_id)
+        _require(req["dealer_user_id"] == dealer_user_id, "Only the requested dealer can reject")
+        cur.execute("UPDATE requests SET status = 'REJECTED' WHERE request_id = %s", (request_id,))
+        write_audit(cur, dealer_user_id, "REQUEST_REJECTED", "REQUEST", request_id)
+
+
+def dealer_counter(request_id, dealer_user_id, counter_price_per_kg):
+    """The ONE counter-offer. A second counter is refused by the database."""
+    with transaction() as cur:
+        req = _load_request(cur, request_id)
+        _require(req["dealer_user_id"] == dealer_user_id, "Only the requested dealer can counter")
+        cur.execute(
+            "UPDATE requests SET status = 'COUNTER_OFFER', counter_price_per_kg = %s WHERE request_id = %s",
+            (_money(counter_price_per_kg), request_id),
+        )
+        write_audit(cur, dealer_user_id, "COUNTER_OFFER", "REQUEST", request_id, str(_money(counter_price_per_kg)))
+
+
+def seller_reject_counter(request_id, seller_id):
+    with transaction() as cur:
+        req = _load_request(cur, request_id)
+        _require(req["seller_id"] == seller_id, "Only the seller can answer a counter-offer")
+        _require(req["status"] == "COUNTER_OFFER", "There is no counter-offer to reject")
+        cur.execute("UPDATE requests SET status = 'REJECTED' WHERE request_id = %s", (request_id,))
+        write_audit(cur, seller_id, "COUNTER_REJECTED", "REQUEST", request_id)
+
+
+def accept_request(request_id, actor_user_id):
+    """Dealer accepts a new request, or seller accepts a counter-offer. Uses the stored
+    procedure sp_accept_request, which locks the rows so two accepts for one listing
+    cannot both succeed. Returns the agreed price (Decimal)."""
+    conn = get_connection()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.callproc("sp_accept_request", (request_id, actor_user_id))
+        cur.execute("SELECT agreed_price_per_kg FROM requests WHERE request_id = %s", (request_id,))
+        row = cur.fetchone()
+        return Decimal(row["agreed_price_per_kg"])
+    except Exception as err:
+        import mysql.connector
+        if isinstance(err, mysql.connector.Error):
+            raise DatabaseRuleError(err.msg, err.errno) from err
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+
+def cancel_request(request_id, actor_id):
+    """Seller withdraws, or dealer / admin cancels. (There is no WITHDRAWN status.)
+    If an accepted request is cancelled, the listing becomes OPEN again."""
+    with transaction() as cur:
+        req = _load_request(cur, request_id)
+        allowed = actor_id in (req["seller_id"], req["dealer_user_id"]) or _user_role(cur, actor_id) == "ADMIN"
+        _require(allowed, "Only the seller, the dealer or an admin can cancel")
+        cur.execute("UPDATE requests SET status = 'CANCELLED' WHERE request_id = %s", (request_id,))
+        _reopen_listing_if_held(cur, req)
+        write_audit(cur, actor_id, "REQUEST_CANCELLED", "REQUEST", request_id)
+
+
+# ------------------------------------------------- pickup, weight, payment
+def mark_picked_up(request_id, dealer_user_id):
+    with transaction() as cur:
+        req = _load_request(cur, request_id)
+        _require(req["dealer_user_id"] == dealer_user_id, "Only the dealer can mark the pickup")
+        cur.execute("UPDATE requests SET status = 'PICKED_UP' WHERE request_id = %s", (request_id,))
+        write_audit(cur, dealer_user_id, "PICKED_UP", "REQUEST", request_id)
+
+
+def record_weight(request_id, dealer_user_id, actual_weight_kg):
+    """Dealer enters the actual weight. The estimated weight is taken from the listing.
+    Returns {'difference_pct': float, 'needs_review': bool}. The 10% rule lives in the database."""
+    with transaction() as cur:
+        req = _load_request(cur, request_id)
+        _require(req["dealer_user_id"] == dealer_user_id, "Only the dealer can record the weight")
+        cur.execute(
+            "INSERT INTO weight_records (request_id, estimated_weight_kg, actual_weight_kg) VALUES (%s, %s, %s)",
+            (request_id, req["est_weight_kg"], _money(actual_weight_kg)),
+        )
+        cur.execute("SELECT difference_pct, needs_review FROM weight_records WHERE request_id = %s", (request_id,))
+        w = cur.fetchone()
+        write_audit(cur, dealer_user_id, "WEIGHT_RECORDED", "REQUEST", request_id, f"{_money(actual_weight_kg)} kg")
+    return {"difference_pct": float(w["difference_pct"]), "needs_review": bool(w["needs_review"])}
+
+
+def seller_confirm_weight(request_id, seller_id, agree):
+    """Seller answers Agree (True) or Disagree (False). Returns {'needs_review': bool}."""
+    with transaction() as cur:
+        req = _load_request(cur, request_id)
+        _require(req["seller_id"] == seller_id, "Only the seller can confirm the weight")
+        cur.execute("UPDATE weight_records SET seller_decision = %s WHERE request_id = %s",
+                    ("AGREE" if agree else "DISAGREE", request_id))
+        if cur.rowcount == 0:
+            raise NotFoundError("No weight has been recorded for this request yet")
+        cur.execute("SELECT needs_review FROM weight_records WHERE request_id = %s", (request_id,))
+        w = cur.fetchone()
+        write_audit(cur, seller_id, "WEIGHT_AGREED" if agree else "WEIGHT_DISAGREED", "REQUEST", request_id)
+    return {"needs_review": bool(w["needs_review"])}
+
+
+def admin_review_weight(request_id, admin_id, decision, note):
+    """Admin decides a mismatch: decision 'APPROVED' (dealer's weight stands) or
+    'CANCELLED' (pickup cancelled, listing reopened). A note is required."""
+    with transaction() as cur:
+        req = _load_request(cur, request_id)
+        cur.execute("SELECT weight_id FROM weight_records WHERE request_id = %s", (request_id,))
+        w = cur.fetchone()
+        if w is None:
+            raise NotFoundError("No weight has been recorded for this request yet")
+        cur.execute(
+            "INSERT INTO mismatch_reviews (weight_id, reviewed_by, decision, note) VALUES (%s, %s, %s, %s)",
+            (w["weight_id"], admin_id, decision, note),
+        )
+        if decision == "CANCELLED":
+            cur.execute("UPDATE requests SET status = 'CANCELLED' WHERE request_id = %s", (request_id,))
+            _reopen_listing_if_held(cur, req)
+        write_audit(cur, admin_id, f"WEIGHT_REVIEW_{decision}", "REQUEST", request_id, note)
+
+
+def record_payment(request_id, recorded_by, method="CASH"):
+    """Record the payment: amount = actual weight x agreed rate (worked out here, checked
+    again by the database). Marks the request PAID and the listing COMPLETED.
+    Returns the amount (Decimal)."""
+    with transaction() as cur:
+        req = _load_request(cur, request_id)
+        _require(recorded_by == req["dealer_user_id"] or _user_role(cur, recorded_by) == "ADMIN",
+                 "Only the dealer or an admin can record the payment")
+        cur.execute("SELECT actual_weight_kg FROM weight_records WHERE request_id = %s", (request_id,))
+        w = cur.fetchone()
+        if w is None or req["agreed_price_per_kg"] is None:
+            raise DatabaseRuleError("Payment refused: no recorded weight or no agreed price")
+        amount = _money(Decimal(w["actual_weight_kg"]) * Decimal(req["agreed_price_per_kg"]))
+        cur.execute("INSERT INTO payments (request_id, amount, method, recorded_by) VALUES (%s, %s, %s, %s)",
+                    (request_id, amount, method, recorded_by))
+        cur.execute("UPDATE requests SET status = 'PAID' WHERE request_id = %s", (request_id,))
+        cur.execute("UPDATE listings SET status = 'COMPLETED' WHERE listing_id = %s", (req["listing_id"],))
+        write_audit(cur, recorded_by, "PAYMENT_RECORDED", "REQUEST", request_id, str(amount))
+    return amount
+
+
+def add_rating(request_id, seller_id, stars, review_text=None):
+    """Seller rates the dealer after the request is PAID."""
+    with transaction() as cur:
+        req = _load_request(cur, request_id)
+        _require(req["seller_id"] == seller_id, "Only the seller can rate")
+        cur.execute(
+            "INSERT INTO ratings (request_id, dealer_id, seller_id, stars, review_text) VALUES (%s, %s, %s, %s, %s)",
+            (request_id, req["dealer_id"], seller_id, stars, review_text),
+        )
+        write_audit(cur, seller_id, "RATING_ADDED", "REQUEST", request_id, f"{stars} stars")
