@@ -1,76 +1,32 @@
-import api from './api'
+import api from './api';
 
-// Get all scrap listings of the seller
-export const getSellerListings = async () => {
-  try {
-    const response = await api.get('/seller/listings')
-    return response.data
-  } catch (error) {
-    throw error.response?.data || error
-  }
-}
+// All functions below call the Punarchakra backend through api.js,
+// which already adds the backend address and the login token.
+// Payload field names must match the backend: open /docs on the
+// backend address and check the request body of each endpoint.
 
-// Create a new scrap listing
-export const createSellerListing = async (listingData) => {
-  try {
-    const response = await api.post('/seller/listings', listingData)
-    return response.data
-  } catch (error) {
-    throw error.response?.data || error
-  }
-}
+const post = (path, body) =>
+  api(path, { method: 'POST', body: JSON.stringify(body ?? {}) });
 
-// Update an existing scrap listing
-export const updateSellerListing = async (listingId, listingData) => {
-  try {
-    const response = await api.put(
-      `/seller/listings/${listingId}`,
-      listingData
-    )
-    return response.data
-  } catch (error) {
-    throw error.response?.data || error
-  }
-}
+// Create a listing (payload fields: see POST /listings in /docs)
+export const createListing = (payload) => post('/listings', payload);
 
-// Delete a scrap listing
-export const deleteSellerListing = async (listingId) => {
-  try {
-    const response = await api.delete(`/seller/listings/${listingId}`)
-    return response.data
-  } catch (error) {
-    throw error.response?.data || error
-  }
-}
+// Ranked top-10 dealers for a listing
+export const getRankedDealers = (listingId, profile) => {
+  const query = profile ? `?profile=${encodeURIComponent(profile)}` : '';
+  return api(`/listings/${listingId}/dealers${query}`);
+};
 
-// Get dealer search results for a listing
-export const searchDealers = async (listingId, filters = {}) => {
-  try {
-    const response = await api.get(`/seller/listings/${listingId}/dealers`, {
-      params: filters
-    })
-    return response.data
-  } catch (error) {
-    throw error.response?.data || error
-  }
-}
+// Send a pickup request to a dealer for a listing
+export const sendRequest = (listingId, payload) =>
+  post(`/listings/${listingId}/requests`, payload);
 
-// Send a pickup request to a dealer
-export const sendPickupRequest = async (requestData) => {
-  try {
-    const response = await api.post('/seller/requests', requestData)
-    return response.data
-  } catch (error) {
-    throw error.response?.data || error
-  }
-}
+// Seller agrees or disagrees with the weight the dealer entered
+// (payload fields: see POST /requests/{id}/weight-response in /docs)
+export const respondToWeight = (requestId, payload) =>
+  post(`/requests/${requestId}/weight-response`, payload);
 
-// Get seller's pickup requests
-export const getSellerRequests = async () => {
-  try {
-    const response = await api.get('/seller/requests')
-    return response.data
-  } catch (error) {
-    throw error.response?.data || error
-  }
-}
+// Seller cancels or answers a counter-offer
+// (use the exact path shown in /docs under /requests/{id}/...)
+export const requestAction = (requestId, action, payload) =>
+  post(`/requests/${requestId}/${action}`, payload);
