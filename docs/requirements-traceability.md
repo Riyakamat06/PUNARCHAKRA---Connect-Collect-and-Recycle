@@ -66,7 +66,7 @@ Status values: Passed, Partly passed, Blocked, Failed.
 | Rule ID | Rule | Scenario | Test file | Status |
 |---|---|---|---|---|
 | BR-21 | A listed dealer with reliability below 50 shows a warning; exactly 50 does not; the dealer stays listed | Extra | test_ranking_scores.py | Passed |
-| BR-22 | Fewer than 3 matching dealers shows a warning; the search is never blocked | Extra | test_ranking_scores.py | Passed |
+| BR-22 | 1 or 2 matching dealers shows a warning (0 dealers: only the no dealer found flag); the search is never blocked | Extra | test_ranking_scores.py, test_zero_dealers.py | Passed |
 
 ## 7. Frontend access rules (Jest)
 | Rule ID | Rule | Scenario | Test file | Status |

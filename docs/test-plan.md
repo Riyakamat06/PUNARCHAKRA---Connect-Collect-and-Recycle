@@ -107,7 +107,7 @@ Answered (from the Engine 2 code, December 2026):
 Still open:
 - Professor: is the concurrency test compulsory? Does testing count as a fourth engine?
 - Riya: a dealer with 3 or more pickups and no rating gets 50 for the rating half. Is that final?
-- Riya: should zero matching dealers also show the "few dealers" warning (BR-22)?
+- Riya, 18 Dec 2026: zero dealers shows no BR-22 warning, only the no dealer found flag. Pending the official BR list.
 - Riya: duplicate check rounding. 7.5 kg and 12.5 kg both become 10 kg, and pins close to a 3-decimal boundary can land in different groups. Is that accepted?
 - Riya: what makes sure the payment gate is checked before a request is saved as Paid?
 - Riya: where is the official business-rule (BR) list?
