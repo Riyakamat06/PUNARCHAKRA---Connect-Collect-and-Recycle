@@ -1,4 +1,3 @@
-
 import { useState } from 'react';
 import Auth from './Auth';
 import SellerDashboard from './SellerDashboard';
@@ -6,11 +5,22 @@ import DealerDashboard from './DealerDashboard';
 import AdminDashboard from './AdminDashboard';
 import './App.css';
 
+// The backend returns roles as SELLER, DEALER or ADMIN.
+// The screens below compare against Seller, Dealer and Admin,
+// so we convert the role once, here, before it is stored.
+const normalizeRole = (role) => {
+  if (!role || typeof role !== 'string') return role;
+  return role.charAt(0).toUpperCase() + role.slice(1).toLowerCase();
+};
+
 function App() {
   const [currentUser, setCurrentUser] = useState(null);
 
   const handleLogin = (user) => {
-    setCurrentUser(user);
+    setCurrentUser({
+      ...user,
+      role: normalizeRole(user?.role)
+    });
   };
 
   const handleLogout = () => {
