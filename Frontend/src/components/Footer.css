@@ -1,0 +1,33 @@
+.main-footer {
+  width: 100%;
+  margin-top: 40px;
+  padding: 30px 5% 15px;
+  box-sizing: border-box;
+  background: #183b32;
+  color: #ffffff;
+  text-align: center;
+}
+
+.footer-content h3 {
+  margin: 0 0 10px;
+  font-size: 22px;
+}
+
+.footer-content p {
+  margin: 8px 0;
+  color: #d4e2d5;
+  font-size: 14px;
+}
+
+.footer-content span {
+  color: #b8d2b8;
+  font-size: 12px;
+}
+
+.footer-bottom {
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.2);
+  color: #d4e2d5;
+  font-size: 12px;
+}
