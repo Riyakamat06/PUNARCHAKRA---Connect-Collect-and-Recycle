@@ -54,6 +54,14 @@ class InvalidDealerData(DomainError):
     code = "INVALID_DEALER_DATA"
 
 
+class InvalidPhotos(DomainError):
+    code = "INVALID_PHOTOS"
+
+
+class InvalidPickupDate(DomainError):
+    code = "INVALID_PICKUP_DATE"
+
+
 class InvalidRequest(DomainError):
     """A parameter such as k (how many results) is not usable."""
     code = "INVALID_REQUEST"
@@ -74,3 +82,27 @@ class RoleNotAllowed(DomainError):
 class InvalidTransition(DomainError):
     code = "INVALID_TRANSITION"
     http_status = 409
+
+
+# ---- 401 / 404 / 409: access and state problems found by the API layer ----
+
+class AuthError(DomainError):
+    """Missing, wrong or expired login."""
+    code = "AUTH_REQUIRED"
+    http_status = 401
+
+
+class NotFound(DomainError):
+    code = "NOT_FOUND"
+    http_status = 404
+
+
+class Conflict(DomainError):
+    """The action clashes with the current data (duplicate email, already assigned...)."""
+    code = "CONFLICT"
+    http_status = 409
+
+
+class PaymentNotAllowed(Conflict):
+    """Payment cannot be recorded yet (seller has not agreed, or admin review is pending)."""
+    code = "PAYMENT_NOT_ALLOWED"

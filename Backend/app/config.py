@@ -51,3 +51,12 @@ MISMATCH_LIMIT_PERCENT = 10   # BR-20: difference above this goes to the admin
 DUPLICATE_WINDOW_HOURS = 24
 DUPLICATE_WEIGHT_STEP_KG = 5      # weights are compared rounded to nearest 5 kg
 DUPLICATE_COORD_DECIMALS = 3      # pins compared to about 100 metres
+
+# --- Requests (PROVISIONAL) ---------------------------------------------------
+PICKUP_WINDOW_DAYS = 14        # preferred pickup date must be within this many days
+MAX_DEALERS_PER_REQUEST = TOP_K  # a seller may request up to 10 dealers at once
+
+# --- Photos (PROVISIONAL) -----------------------------------------------------
+MIN_PHOTOS, MAX_PHOTOS = 1, 3
+MAX_PHOTO_BYTES = 2 * 1024 * 1024
+ALLOWED_PHOTO_TYPES = ("image/jpeg", "image/png")
