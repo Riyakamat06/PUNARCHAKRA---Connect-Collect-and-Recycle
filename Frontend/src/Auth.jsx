@@ -1,3 +1,4 @@
+
 import { useState } from 'react';
 import {
   registerUser,
@@ -59,8 +60,8 @@ function Auth({ onBack, onLogin }) {
           name: name.trim(),
           email: email.trim().toLowerCase(),
           password,
-          phone: phone.trim(),
-          role: role.toLowerCase()
+          phone: phone.replace(/\D/g, ''),
+          role: role.toUpperCase()
         });
 
         // Automatically log in after successful registration
