@@ -90,6 +90,41 @@ def create_listing(seller_id, category_id, est_weight_kg, latitude, longitude,
     return listing_id
 
 
+def build_candidates_query(category_id, seller_lat, seller_lon, max_distance_km, ignore_indexes=False):
+    """Returns (sql, params) of the candidate search. Kept separate so the benchmark script
+    can EXPLAIN and time exactly the query the app runs. ignore_indexes=True adds
+    IGNORE INDEX hints for our search indexes (ONLY used by the benchmark, never by the app)."""
+    d_lat = max_distance_km / 111.0
+    d_lon = max_distance_km / (111.0 * max(math.cos(math.radians(seller_lat)), 0.01))
+    hint_d = "IGNORE INDEX (idx_dealers_lat_lon) " if ignore_indexes else ""
+    hint_m = "IGNORE INDEX (idx_dm_category_dealer) " if ignore_indexes else ""
+    hint_r = "IGNORE INDEX (idx_rates_cat_price) " if ignore_indexes else ""
+    sql = (
+        "SELECT d.dealer_id, d.business_name, d.latitude, d.longitude, d.service_radius_km, "
+        "       d.daily_capacity_kg, d.available_days, d.is_verified, r.price_per_kg, "
+        "       ROUND(ST_Distance_Sphere(POINT(d.longitude, d.latitude), POINT(%s, %s)) / 1000, 3) AS distance_km, "
+        "       COALESCE(st.paid_count, 0)     AS completed_pickups, "
+        "       COALESCE(st.accepted_count, 0) AS accepted_requests, "
+        "       COALESCE(rt.rating_count, 0)   AS rating_count, "
+        "       rt.avg_rating "
+        f"FROM dealers d {hint_d}"
+        f"JOIN dealer_materials m {hint_m}ON m.dealer_id = d.dealer_id AND m.category_id = %s "
+        f"JOIN dealer_rates     r {hint_r}ON r.dealer_id = d.dealer_id AND r.category_id = %s "
+        "LEFT JOIN (SELECT dealer_id, SUM(status = 'PAID') AS paid_count, "
+        "                  SUM(status IN ('ACCEPTED','PICKED_UP','PAID')) AS accepted_count "
+        "           FROM requests GROUP BY dealer_id) st ON st.dealer_id = d.dealer_id "
+        "LEFT JOIN (SELECT dealer_id, COUNT(*) AS rating_count, AVG(stars) AS avg_rating "
+        "           FROM ratings GROUP BY dealer_id) rt ON rt.dealer_id = d.dealer_id "
+        "WHERE d.is_active = TRUE "
+        "  AND d.latitude  BETWEEN %s AND %s "
+        "  AND d.longitude BETWEEN %s AND %s "
+        "ORDER BY d.dealer_id"
+    )
+    params = (seller_lon, seller_lat, category_id, category_id,
+              seller_lat - d_lat, seller_lat + d_lat, seller_lon - d_lon, seller_lon + d_lon)
+    return sql, params
+
+
 def fetch_candidates(category_id, seller_lat, seller_lon, max_distance_km):
     """Raw candidate dealers for Engine 2 (ranking). A square 'bounding box' around the
     seller is used so the (latitude, longitude) index can be used.
@@ -105,31 +140,7 @@ def fetch_candidates(category_id, seller_lat, seller_lon, max_distance_km):
         completed_pickups (int, status PAID), accepted_requests (int, ACCEPTED/PICKED_UP/PAID),
         rating_count (int), avg_rating (float or None)
     """
-    d_lat = max_distance_km / 111.0
-    d_lon = max_distance_km / (111.0 * max(math.cos(math.radians(seller_lat)), 0.01))
-    sql = (
-        "SELECT d.dealer_id, d.business_name, d.latitude, d.longitude, d.service_radius_km, "
-        "       d.daily_capacity_kg, d.available_days, d.is_verified, r.price_per_kg, "
-        "       ROUND(ST_Distance_Sphere(POINT(d.longitude, d.latitude), POINT(%s, %s)) / 1000, 3) AS distance_km, "
-        "       COALESCE(st.paid_count, 0)     AS completed_pickups, "
-        "       COALESCE(st.accepted_count, 0) AS accepted_requests, "
-        "       COALESCE(rt.rating_count, 0)   AS rating_count, "
-        "       rt.avg_rating "
-        "FROM dealers d "
-        "JOIN dealer_materials m ON m.dealer_id = d.dealer_id AND m.category_id = %s "
-        "JOIN dealer_rates     r ON r.dealer_id = d.dealer_id AND r.category_id = %s "
-        "LEFT JOIN (SELECT dealer_id, SUM(status = 'PAID') AS paid_count, "
-        "                  SUM(status IN ('ACCEPTED','PICKED_UP','PAID')) AS accepted_count "
-        "           FROM requests GROUP BY dealer_id) st ON st.dealer_id = d.dealer_id "
-        "LEFT JOIN (SELECT dealer_id, COUNT(*) AS rating_count, AVG(stars) AS avg_rating "
-        "           FROM ratings GROUP BY dealer_id) rt ON rt.dealer_id = d.dealer_id "
-        "WHERE d.is_active = TRUE "
-        "  AND d.latitude  BETWEEN %s AND %s "
-        "  AND d.longitude BETWEEN %s AND %s "
-        "ORDER BY d.dealer_id"
-    )
-    params = (seller_lon, seller_lat, category_id, category_id,
-              seller_lat - d_lat, seller_lat + d_lat, seller_lon - d_lon, seller_lon + d_lon)
+    sql, params = build_candidates_query(category_id, seller_lat, seller_lon, max_distance_km)
     with transaction() as cur:
         cur.execute(sql, params)
         rows = cur.fetchall()
