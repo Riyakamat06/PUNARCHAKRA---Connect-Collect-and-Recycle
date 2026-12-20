@@ -200,4 +200,26 @@ BEGIN
     END IF;
 END$$
 
+CREATE TRIGGER trg_messages_insert BEFORE INSERT ON request_messages
+FOR EACH ROW
+BEGIN
+    DECLARE v_status VARCHAR(14);
+    DECLARE v_seller INT;
+    DECLARE v_dealer_user INT;
+    SELECT r.status, l.seller_id, d.user_id INTO v_status, v_seller, v_dealer_user
+      FROM requests r
+      JOIN listings l ON l.listing_id = r.listing_id
+      JOIN dealers  d ON d.dealer_id  = r.dealer_id
+     WHERE r.request_id = NEW.request_id;
+    IF v_status IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Message refused: request not found';
+    END IF;
+    IF NEW.sender_id <> v_seller AND NEW.sender_id <> v_dealer_user THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Message refused: only the seller or the dealer of this request can post';
+    END IF;
+    IF v_status IN ('REJECTED','CANCELLED') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Message refused: this request is closed';
+    END IF;
+END$$
+
 DELIMITER ;

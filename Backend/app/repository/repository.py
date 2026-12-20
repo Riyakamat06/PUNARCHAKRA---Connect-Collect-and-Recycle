@@ -62,6 +62,12 @@ def _require(condition, message):
         raise NotAllowedError(message)
 
 
+def _require_party(cur, req, user_id):
+    """Only the seller, the dealer or an admin of this request may read it."""
+    _require(user_id in (req["seller_id"], req["dealer_user_id"]) or _user_role(cur, user_id) == "ADMIN",
+             "Only the seller, the dealer or an admin can view this request")
+
+
 def _reopen_listing_if_held(cur, req):
     """After a cancelled ACCEPTED / PICKED_UP request, free the listing again."""
     if req["status"] in ("ACCEPTED", "PICKED_UP") and req["listing_status"] == "ACCEPTED":
@@ -219,16 +225,18 @@ def dealer_reject(request_id, dealer_user_id):
         write_audit(cur, dealer_user_id, "REQUEST_REJECTED", "REQUEST", request_id)
 
 
-def dealer_counter(request_id, dealer_user_id, counter_price_per_kg):
-    """The ONE counter-offer. A second counter is refused by the database."""
+def dealer_counter(request_id, dealer_user_id, price, note=None):
+    """The ONE counter-offer. Also posts a COUNTER message (price + optional note) in the
+    same transaction, so the chat shows it. A second counter is refused by the database."""
+    price = _money(price)
     with transaction() as cur:
         req = _load_request(cur, request_id)
         _require(req["dealer_user_id"] == dealer_user_id, "Only the requested dealer can counter")
-        cur.execute(
-            "UPDATE requests SET status = 'COUNTER_OFFER', counter_price_per_kg = %s WHERE request_id = %s",
-            (_money(counter_price_per_kg), request_id),
-        )
-        write_audit(cur, dealer_user_id, "COUNTER_OFFER", "REQUEST", request_id, str(_money(counter_price_per_kg)))
+        cur.execute("UPDATE requests SET status = 'COUNTER_OFFER', counter_price_per_kg = %s WHERE request_id = %s",
+                    (price, request_id))
+        cur.execute("INSERT INTO request_messages (request_id, sender_id, kind, body, amount_per_kg) "
+                    "VALUES (%s, %s, 'COUNTER', %s, %s)", (request_id, dealer_user_id, note, price))
+        write_audit(cur, dealer_user_id, "COUNTER_OFFER", "REQUEST", request_id, str(price))
 
 
 def seller_reject_counter(request_id, seller_id):
@@ -261,16 +269,20 @@ def accept_request(request_id, actor_user_id):
         conn.close()
 
 
-def cancel_request(request_id, actor_id):
+def cancel_request(request_id, actor_id, note=None):
     """Seller withdraws, or dealer / admin cancels. (There is no WITHDRAWN status.)
-    If an accepted request is cancelled, the listing becomes OPEN again."""
+    BR-15: once the status is PICKED_UP, only an ADMIN may cancel. The note and the
+    status it was cancelled from are stored. An accepted request reopens the listing."""
     with transaction() as cur:
         req = _load_request(cur, request_id)
-        allowed = actor_id in (req["seller_id"], req["dealer_user_id"]) or _user_role(cur, actor_id) == "ADMIN"
-        _require(allowed, "Only the seller, the dealer or an admin can cancel")
-        cur.execute("UPDATE requests SET status = 'CANCELLED' WHERE request_id = %s", (request_id,))
+        is_admin = _user_role(cur, actor_id) == "ADMIN"
+        _require(is_admin or actor_id in (req["seller_id"], req["dealer_user_id"]),
+                 "Only the seller, the dealer or an admin can cancel")
+        _require(is_admin or req["status"] != "PICKED_UP", "Once picked up, only an admin can cancel")
+        cur.execute("UPDATE requests SET status = 'CANCELLED', cancel_note = %s, cancelled_from = %s "
+                    "WHERE request_id = %s", (note, req["status"], request_id))
         _reopen_listing_if_held(cur, req)
-        write_audit(cur, actor_id, "REQUEST_CANCELLED", "REQUEST", request_id)
+        write_audit(cur, actor_id, "REQUEST_CANCELLED", "REQUEST", request_id, note)
 
 
 # ------------------------------------------------- pickup, weight, payment
@@ -327,15 +339,16 @@ def admin_review_weight(request_id, admin_id, decision, note):
             (w["weight_id"], admin_id, decision, note),
         )
         if decision == "CANCELLED":
-            cur.execute("UPDATE requests SET status = 'CANCELLED' WHERE request_id = %s", (request_id,))
+            cur.execute("UPDATE requests SET status = 'CANCELLED', cancel_note = %s, cancelled_from = %s "
+                        "WHERE request_id = %s", (note, req["status"], request_id))
             _reopen_listing_if_held(cur, req)
         write_audit(cur, admin_id, f"WEIGHT_REVIEW_{decision}", "REQUEST", request_id, note)
 
 
-def record_payment(request_id, recorded_by, method="CASH"):
+def record_payment(request_id, recorded_by, method="CASH", reference=None):
     """Record the payment: amount = actual weight x agreed rate (worked out here, checked
-    again by the database). Marks the request PAID and the listing COMPLETED.
-    Returns the amount (Decimal)."""
+    again by the database). method is CASH, UPI or BANK_TRANSFER; a reference is required
+    unless CASH. Marks the request PAID and the listing COMPLETED. Returns payment_id."""
     with transaction() as cur:
         req = _load_request(cur, request_id)
         _require(recorded_by == req["dealer_user_id"] or _user_role(cur, recorded_by) == "ADMIN",
@@ -345,12 +358,13 @@ def record_payment(request_id, recorded_by, method="CASH"):
         if w is None or req["agreed_price_per_kg"] is None:
             raise DatabaseRuleError("Payment refused: no recorded weight or no agreed price")
         amount = _money(Decimal(w["actual_weight_kg"]) * Decimal(req["agreed_price_per_kg"]))
-        cur.execute("INSERT INTO payments (request_id, amount, method, recorded_by) VALUES (%s, %s, %s, %s)",
-                    (request_id, amount, method, recorded_by))
+        cur.execute("INSERT INTO payments (request_id, amount, method, reference, recorded_by) "
+                    "VALUES (%s, %s, %s, %s, %s)", (request_id, amount, method, reference, recorded_by))
+        payment_id = cur.lastrowid
         cur.execute("UPDATE requests SET status = 'PAID' WHERE request_id = %s", (request_id,))
         cur.execute("UPDATE listings SET status = 'COMPLETED' WHERE listing_id = %s", (req["listing_id"],))
-        write_audit(cur, recorded_by, "PAYMENT_RECORDED", "REQUEST", request_id, str(amount))
-    return amount
+        write_audit(cur, recorded_by, "PAYMENT_RECORDED", "REQUEST", request_id, f"{amount} {method}")
+    return payment_id
 
 
 def add_rating(request_id, seller_id, stars, review_text=None):
@@ -363,3 +377,41 @@ def add_rating(request_id, seller_id, stars, review_text=None):
             (request_id, req["dealer_id"], seller_id, stars, review_text),
         )
         write_audit(cur, seller_id, "RATING_ADDED", "REQUEST", request_id, f"{stars} stars")
+
+
+# ------------------------------------------------------- chat and timeline
+def add_message(request_id, sender_id, body):
+    """Post a TEXT message in the request's chat. Only the seller or the dealer of the
+    request may post, and not after REJECTED / CANCELLED (database trigger). Returns message_id."""
+    with transaction() as cur:
+        _load_request(cur, request_id)
+        cur.execute("INSERT INTO request_messages (request_id, sender_id, kind, body) VALUES (%s, %s, 'TEXT', %s)",
+                    (request_id, sender_id, body))
+        message_id = cur.lastrowid
+        write_audit(cur, sender_id, "MESSAGE_SENT", "REQUEST", request_id)
+    return message_id
+
+
+def list_messages(request_id, user_id):
+    """Chat of a request, oldest first. Keys: message_id, sender_id, sender_name, sender_role,
+    kind, body, amount_per_kg (Decimal or None), created_at. Seller, dealer or admin only."""
+    with transaction() as cur:
+        _require_party(cur, _load_request(cur, request_id), user_id)
+        cur.execute(
+            "SELECT m.message_id, m.sender_id, u.name AS sender_name, u.role AS sender_role, m.kind, "
+            "       m.body, m.amount_per_kg, m.created_at "
+            "FROM request_messages m JOIN users u ON u.user_id = m.sender_id "
+            "WHERE m.request_id = %s ORDER BY m.created_at, m.message_id", (request_id,))
+        return cur.fetchall()
+
+
+def get_timeline(request_id, user_id):
+    """Status history of a request, read from audit_log. Keys: log_id, action, actor_id,
+    actor_name, details, created_at. Seller, dealer or admin only."""
+    with transaction() as cur:
+        _require_party(cur, _load_request(cur, request_id), user_id)
+        cur.execute(
+            "SELECT a.log_id, a.action, a.actor_id, u.name AS actor_name, a.details, a.created_at "
+            "FROM audit_log a JOIN users u ON u.user_id = a.actor_id "
+            "WHERE a.entity_type = 'REQUEST' AND a.entity_id = %s ORDER BY a.created_at, a.log_id", (request_id,))
+        return cur.fetchall()

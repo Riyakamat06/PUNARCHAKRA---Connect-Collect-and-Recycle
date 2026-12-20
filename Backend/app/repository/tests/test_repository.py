@@ -20,6 +20,7 @@ from app.repository import (
     cancel_request, create_listing, create_request, dealer_counter, dealer_reject,
     fetch_candidates, get_ranking_weights, mark_picked_up, record_payment, record_weight,
     seller_confirm_weight, seller_reject_counter,
+    add_message, get_timeline, list_messages,
 )
 from app.repository.connection import get_connection, transaction
 
@@ -50,6 +51,10 @@ def status_of(request_id):
 
 def listing_status(listing_id):
     return row("SELECT status FROM listings WHERE listing_id=%s", listing_id)["status"]
+
+
+def paid_amount(payment_id):
+    return row("SELECT amount FROM payments WHERE payment_id=%s", payment_id)["amount"]
 
 
 def picked_up_request(weight=40, dealer_id=1, dealer_user=D1_USER):
@@ -213,7 +218,7 @@ def test_full_flow_with_mismatch_to_payment_and_rating():
     with pytest.raises(DatabaseRuleError):
         admin_review_weight(rid, ADMIN, "APPROVED", "   ")   # blank note
     admin_review_weight(rid, ADMIN, "APPROVED", "Scale photo checked")
-    assert record_payment(rid, D1_USER) == Decimal("1768.00")      # 52 x 34.00
+    assert paid_amount(record_payment(rid, D1_USER)) == Decimal("1768.00")      # 52 x 34.00
     assert status_of(rid) == "PAID" and listing_status(lid) == "COMPLETED"
     with pytest.raises(NotAllowedError):
         add_rating(rid, SELLER2, 5)
@@ -227,7 +232,7 @@ def test_exactly_10_percent_is_not_flagged_and_pays_without_admin():
     _, rid = picked_up_request(weight=40)
     assert record_weight(rid, D1_USER, 44) == {"difference_pct": 10.0, "needs_review": False}
     seller_confirm_weight(rid, SELLER, True)
-    assert record_payment(rid, D1_USER) == Decimal("1496.00")      # 44 x 34.00
+    assert paid_amount(record_payment(rid, D1_USER)) == Decimal("1496.00")      # 44 x 34.00
 
 
 def test_seller_disagree_forces_review_and_admin_can_cancel():
@@ -277,3 +282,113 @@ def test_two_dealers_accepting_at_once_only_one_wins(round_no):
     loser = "d2" if winners == ["d1"] else "d1"
     assert "already has an accepted dealer" in outcome[loser]
     assert row("SELECT COUNT(*) n FROM requests WHERE listing_id=%s AND status='ACCEPTED'", lid)["n"] == 1
+
+
+# ------------------------------------------------ 20 Dec additions
+def weighed_request(actual=40):
+    """Picked up, weight recorded (within 10%), seller agreed: ready to pay. Returns request_id."""
+    _, rid = picked_up_request(weight=40)
+    record_weight(rid, D1_USER, actual)
+    seller_confirm_weight(rid, SELLER, True)
+    return rid
+
+
+def test_listing_weight_limit_is_1_to_1000():
+    for bad in (0, 0.5, 1001):
+        with pytest.raises(DatabaseRuleError):
+            create_listing(SELLER, METAL, bad, 15.3, 75.1, ["a.jpg"])
+    assert create_listing(SELLER, METAL, 1000, 15.3, 75.1, ["a.jpg"])
+    assert create_listing(SELLER, METAL, 1, 15.3, 75.1, ["a.jpg"])
+
+
+def test_message_by_outsider_blocked_and_party_can_chat():
+    rid = create_request(SELLER, new_listing(), 1, **WHEN)
+    with pytest.raises(DatabaseRuleError, match="only the seller or the dealer"):
+        add_message(rid, SELLER2, "hello")              # another seller
+    with pytest.raises(DatabaseRuleError, match="only the seller or the dealer"):
+        add_message(rid, D2_USER, "hello")              # another dealer
+    with pytest.raises(DatabaseRuleError):
+        add_message(rid, SELLER, "   ")                 # blank text
+    add_message(rid, SELLER, "Can you come in the morning?")
+    add_message(rid, D1_USER, "Yes, 10 am")
+    msgs = list_messages(rid, SELLER)
+    assert [m["sender_role"] for m in msgs] == ["SELLER", "DEALER"]
+    assert [m["kind"] for m in msgs] == ["TEXT", "TEXT"] and msgs[1]["sender_name"] == "Dealer Kumar"
+    assert len(list_messages(rid, ADMIN)) == 2
+    with pytest.raises(NotAllowedError):
+        list_messages(rid, SELLER2)                     # outsider cannot read
+
+
+def test_message_after_rejected_or_cancelled_blocked():
+    rid = create_request(SELLER, new_listing(), 1, **WHEN)
+    dealer_reject(rid, D1_USER)
+    with pytest.raises(DatabaseRuleError, match="closed"):
+        add_message(rid, SELLER, "please reconsider")
+    rid2 = create_request(SELLER, new_listing(), 2, **WHEN)
+    cancel_request(rid2, SELLER)
+    with pytest.raises(DatabaseRuleError, match="closed"):
+        add_message(rid2, D2_USER, "ok")
+
+
+def test_counter_creates_a_counter_message():
+    rid = create_request(SELLER, new_listing(), 3, **WHEN)
+    dealer_counter(rid, D3_USER, 37, note="Metal is mixed")
+    m = list_messages(rid, SELLER)[-1]
+    assert (m["kind"], m["amount_per_kg"], m["body"], m["sender_id"]) == ("COUNTER", Decimal("37.00"), "Metal is mixed", D3_USER)
+    assert status_of(rid) == "COUNTER_OFFER"
+    with pytest.raises(DatabaseRuleError, match="one counter"):
+        dealer_counter(rid, D3_USER, 40)
+    assert len(list_messages(rid, SELLER)) == 1         # the refused counter left no message behind
+    with pytest.raises(DatabaseRuleError):
+        dealer_counter(create_request(SELLER, new_listing(), 3, **WHEN), D3_USER, 0)   # price must be > 0
+
+
+def test_payment_method_and_reference_rules():
+    rid = weighed_request()
+    with pytest.raises(DatabaseRuleError):
+        record_payment(rid, D1_USER, method="UPI")                      # reference missing
+    with pytest.raises(DatabaseRuleError):
+        record_payment(rid, D1_USER, method="UPI", reference="  ")      # blank reference
+    with pytest.raises(DatabaseRuleError):
+        record_payment(rid, D1_USER, method="CHEQUE", reference="123")  # not allowed method
+    pid = record_payment(rid, D1_USER, method="UPI", reference="UPI-REF-001")
+    p = row("SELECT method, reference FROM payments WHERE payment_id=%s", pid)
+    assert (p["method"], p["reference"]) == ("UPI", "UPI-REF-001")
+    rid2 = weighed_request()
+    assert paid_amount(record_payment(rid2, D1_USER)) == Decimal("1360.00")   # CASH, no reference needed, 40 x 34
+    assert row("SELECT reference FROM payments WHERE request_id=%s", rid2)["reference"] is None
+    rid3 = weighed_request()
+    record_payment(rid3, D1_USER, method="BANK_TRANSFER", reference="NEFT-778")
+
+
+def test_cancel_after_picked_up_only_admin_and_note_saved():
+    lid, rid = picked_up_request()
+    with pytest.raises(NotAllowedError, match="only an admin"):
+        cancel_request(rid, SELLER, note="changed my mind")
+    with pytest.raises(NotAllowedError, match="only an admin"):
+        cancel_request(rid, D1_USER)
+    assert status_of(rid) == "PICKED_UP"
+    cancel_request(rid, ADMIN, note="Dealer did not weigh")
+    r = row("SELECT status, cancel_note, cancelled_from FROM requests WHERE request_id=%s", rid)
+    assert (r["status"], r["cancel_note"], r["cancelled_from"]) == ("CANCELLED", "Dealer did not weigh", "PICKED_UP")
+    assert listing_status(lid) == "OPEN"
+    # before pickup the seller may still cancel, and the note is saved
+    rid2 = create_request(SELLER, new_listing(), 2, **WHEN)
+    cancel_request(rid2, SELLER, note="sold elsewhere")
+    r2 = row("SELECT cancel_note, cancelled_from FROM requests WHERE request_id=%s", rid2)
+    assert (r2["cancel_note"], r2["cancelled_from"]) == ("sold elsewhere", "REQUESTED")
+
+
+def test_timeline_in_order_and_permissions():
+    lid = new_listing()
+    rid = create_request(SELLER, lid, 1, **WHEN)
+    accept_request(rid, D1_USER)
+    add_message(rid, SELLER, "see you")
+    mark_picked_up(rid, D1_USER)
+    t = get_timeline(rid, SELLER)
+    assert [e["action"] for e in t] == ["REQUEST_SENT", "REQUEST_ACCEPTED", "MESSAGE_SENT", "PICKED_UP"]
+    assert [e["actor_id"] for e in t] == [SELLER, D1_USER, SELLER, D1_USER]
+    assert t[0]["actor_name"] == "Seller Asha" and t == sorted(t, key=lambda e: e["log_id"])
+    assert len(get_timeline(rid, ADMIN)) == 4 and len(get_timeline(rid, D1_USER)) == 4
+    with pytest.raises(NotAllowedError):
+        get_timeline(rid, SELLER2)
