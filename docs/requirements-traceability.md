@@ -1,10 +1,11 @@
 # Requirements Traceability – Engine 4 (Testing)
 
-This table links each business rule of the updated Punarchakra design to the test that checks it.
+This table links each business rule of the PickWise design to the test that checks it.
 Rule IDs are proposed by Engine 4 and can be renamed by the team.
 Scenario IDs (H, R, T, P, W, O) are in docs/ranking-test-list.md.
 "Extra" means the test is outside the 20 planned scenarios.
-Status values: Passed, Partly passed, Blocked, Failed.
+Status values: Passed, Partly passed, Blocked, Failed, No test yet.
+"Passed" means the rule in the Python code or the screen guard. The API and the page contents are not tested.
 
 ## 1. Hard filters
 | Rule ID | Rule | Scenario | Test file | Status |
@@ -43,6 +44,7 @@ Status values: Passed, Partly passed, Blocked, Failed.
 | WP-03 | Seller disagreement goes to administrator review | W-03 | test_weight_payment.py | Passed |
 | WP-04 | Administrator can approve the dealer's weight or cancel with a note | W-03 | test_weight_payment.py | Passed |
 | WP-05 | Payable amount = final weight x agreed rate per kg | W-01 | test_weight_payment.py | Passed |
+| WP-06 | Payment method must be Cash, UPI or Bank transfer; a reference number is needed unless the method is Cash | Extra | - | No test yet |
 
 ## 4. Request workflow and database rules
 | Rule ID | Rule | Scenario | Test file | Status |
@@ -53,6 +55,9 @@ Status values: Passed, Partly passed, Blocked, Failed.
 | WF-04 | Seller can withdraw a pending request | Extra | test_business_rules.py | Passed |
 | WF-05 | Only one accepted request per listing | Extra | test_concurrency.py | Blocked (needs database code) |
 | WF-06 | Two dealers accepting at the same time: only one succeeds | Extra | test_concurrency.py | Blocked (needs database code) |
+| WF-07 | When a request is accepted, the seller's other pending requests on that listing are cancelled | Extra | - | No test yet |
+| WF-08 | After Picked Up only the administrator can cancel | O-02 | test_business_rules.py (test_o02_after_pickup_only_the_administrator_can_cancel) | Passed (workflow rule only; API not tested) |
+| WF-09 | One request per listing and dealer | Extra | - | No test yet (database rule) |
 
 ## 5. Other business rules
 | Rule ID | Rule | Scenario | Test file | Status |
@@ -68,11 +73,12 @@ Status values: Passed, Partly passed, Blocked, Failed.
 | BR-21 | A listed dealer with reliability below 50 shows a warning; exactly 50 does not; the dealer stays listed | Extra | test_ranking_scores.py | Passed |
 | BR-22 | 1 or 2 matching dealers shows a warning (0 dealers: only the no dealer found flag); the search is never blocked | Extra | test_ranking_scores.py, test_zero_dealers.py | Passed |
 
-## 7. Frontend access rules (Jest)
+## 7. Frontend access rules (Jest, in Frontend/)
 | Rule ID | Rule | Scenario | Test file | Status |
 |---|---|---|---|---|
-| AC-01 | Each role (seller, dealer, admin) can open only its own area; nobody can open one without logging in; unknown addresses go to login | Extra | ProtectedRoute.test.jsx, AppRoutes.test.jsx | Passed |
-| AC-02 | Login stores one current user, logout clears it, a second login replaces the first | Extra | AuthContext.test.jsx | Passed |
+| AC-01 | Each role (SELLER, DEALER, ADMIN) can open only its own area; nobody can open one without logging in; unknown addresses go to login or home; the payment page is open to SELLER and DEALER only | Extra | ProtectedRoute.test.jsx, AppRoutes.test.jsx | Passed |
+| AC-02 | Login stores one current user, a second login replaces the first, logout clears it, an expired token (401) clears the session | Extra | AuthContext.test.jsx | Passed |
+| AC-03 | Helper functions: role home pages (uppercase roles only), text and money formats | Extra | utils.test.js | Passed |
 
 ## 8. Input checks and interface contract (Engine 2)
 | Rule ID | Rule | Scenario | Test file | Status |
@@ -84,8 +90,44 @@ Status values: Passed, Partly passed, Blocked, Failed.
 | IC-05 | The search result can be sent to the screens as plain data (list, counts, warnings, two screen flags) and as JSON | Extra | test_validation.py | Passed |
 
 ## 9. Summary
-- Rules listed: 45
-- Passed: 40, Partly passed: 1, Blocked: 4, Failed: 0
+- Rules listed: 50
+- Passed: 42, Partly passed: 1, Blocked: 4, No test yet: 3, Failed: 0
 - Blocked rules need the database code (Engine 1) or screens that are not built yet (Engine 3).
-- Rule IDs BR-21 and BR-22 come from the Engine 2 code. The official BR list is still to be received from Engine 2.
+- "No test yet" rules (WP-06, WF-07, WF-09) wait for an answer from Engine 2 and Engine 1 about whether the code has them.
+- Rule IDs BR-21 and BR-22 come from the Engine 2 code. The official BR list is still to be received from Engine 2. Gate 1 has no BR section.
 - My own earlier IDs BR-01 to BR-04 were renamed OR-01 to OR-04 so they do not clash with the official BR numbers.
+
+## 10. Gate 1 functional requirements (FR) to tests
+FR numbers are from the Gate 1 document. A test name is the rule ID from sections 1 to 8 above.
+"Passed" means the rule in the Python code. The API and the screens are not tested.
+
+| FR | Requirement (short) | Tests | Status |
+|---|---|---|---|
+| FR-01 | Login, roles, server-side role check | OR-04, IC-03, AC-01 | Partly passed (workflow and screen access only; API not tested) |
+| FR-02 | Listing: category, weight, 1 to 3 photos, pin | IC-01, OR-02 | Partly passed (photos blocked: not built yet) |
+| FR-03 | Dealer registration | IC-02 | Partly passed (radius and capacity values only) |
+| FR-04 | Dealer accepted materials | HF-01 | Partly passed (filter only; selecting materials not tested) |
+| FR-05 | Dealer service radius | HF-02, IC-02 | Partly passed (changing the radius not tested) |
+| FR-06 | Dealer price per kg | RK-01, IC-02 | Partly passed (price change: No test yet) |
+| FR-07 | Admin verifies dealer, badge | HF-05, RK-15 | Partly passed (admin verify action: No test yet) |
+| FR-08 | Dealers within search distance | HF-03, HF-06 | Passed |
+| FR-09 | Ranking, 2 profiles, top 10, tie-break, reasons | RK-01 to RK-07, RK-09 to RK-14 | Passed (screen not tested) |
+| FR-10 | E-waste only verified dealers | HF-05 | Passed |
+| FR-11 | Weights kept in a table | RK-08 | Partly passed (function level; table needs database) |
+| FR-12 | Send pickup request | - | No test yet |
+| FR-13 | Accept, reject, one counter-offer; cancel other pending | WF-02, WF-03, WF-05, WF-06, WF-07 | Partly passed (cancel others: No test yet; concurrency blocked) |
+| FR-14 | Chat and offer card | - | No test yet |
+| FR-15 | Status flow and timeline | WF-01, WF-03 | Partly passed (timeline: No test yet) |
+| FR-16 | Cancel and withdraw | WF-04, WF-08 | Passed (workflow rule only; API not tested) |
+| FR-17 | Pickup history | - | No test yet |
+| FR-18 | Record and compare weight, seller agrees | WP-01, WP-03 | Partly passed (storing weights needs database) |
+| FR-19 | Weight mismatch and admin review | WP-02, WP-03, WP-04 | Passed |
+| FR-20 | Payment record | WP-05, WP-06 | Partly passed (method and reference rule: No test yet) |
+| FR-21 | Rating after paid pickup | IC-02 | Partly passed (rating before payment refused: No test yet) |
+| FR-22 | Reliability score | RK-04 | Partly passed (screen not tested) |
+| FR-23 | Duplicate listing | OR-01 | Passed |
+| FR-24 | Audit log | OR-03 | Blocked (not built yet) |
+
+Summary: 24 FRs. Passed 6, Partly passed 14, No test yet 3, Blocked 1.
+
+Gate 1 items with no test and not yet in the table above: FL-02 and FL-03 (minimum rating and minimum price filters), SF-05 (preferred date within the next 7 days), NFR-09 (photos JPG or PNG, up to 5 MB). Ask Engine 2 and Engine 3 whether the code has them.
