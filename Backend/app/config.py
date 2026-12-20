@@ -58,5 +58,5 @@ MAX_DEALERS_PER_REQUEST = TOP_K  # a seller may request up to 10 dealers at once
 
 # --- Photos (PROVISIONAL) -----------------------------------------------------
 MIN_PHOTOS, MAX_PHOTOS = 1, 3
-MAX_PHOTO_BYTES = 2 * 1024 * 1024
+MAX_PHOTO_BYTES = 5 * 1024 * 1024        # 5 MB (Gate 1 and the synopsis)
 ALLOWED_PHOTO_TYPES = ("image/jpeg", "image/png")

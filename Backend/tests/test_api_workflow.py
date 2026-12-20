@@ -186,4 +186,4 @@ def test_everything_important_is_audited(client):
     seller, admin = register(client, "SELLER", "s@test.in"), make_admin(client)
     make_listing(client, seller)                                     # makes some audit lines
     actions = {row["action"] for row in client.get("/admin/audit", headers=admin).json()["log"]}
-    assert {"REGISTER", "LISTING_CREATED"} <= actions
+    assert {"USER_REGISTERED", "LISTING_CREATED"} <= actions

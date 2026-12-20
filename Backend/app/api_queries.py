@@ -355,3 +355,54 @@ def get_payment(conn, request_id):
 def get_rating(conn, request_id):
     return _one(conn, """SELECT rating_id, request_id, stars, review_text AS review, created_at
                            FROM ratings WHERE request_id = :r""", r=request_id)
+
+
+# ---------------------------------------------------------------------------
+# Profile summary (the numbers on the profile page)
+# ---------------------------------------------------------------------------
+
+def _status_counts(rows):
+    counts = {s: 0 for s in ("REQUESTED", "COUNTER_OFFER", "ACCEPTED", "PICKED_UP", "PAID", "REJECTED", "CANCELLED")}
+    for row in rows:
+        counts[row["status"]] = int(row["n"])
+    return counts
+
+
+def summary(conn, user_id, role):
+    """The figures for the logged-in person's profile page."""
+    if role == "SELLER":
+        by_status = _status_counts(_all(conn, """SELECT r.status, COUNT(*) AS n FROM requests r
+                          JOIN listings l ON l.listing_id = r.listing_id
+                         WHERE l.seller_id = :u GROUP BY r.status""", u=user_id))
+        listings = _one(conn, """SELECT COUNT(*) AS total, SUM(status = 'OPEN') AS open_count,
+                                        SUM(status = 'COMPLETED') AS completed FROM listings WHERE seller_id = :u""",
+                        u=user_id)
+        received = _one(conn, """SELECT COALESCE(SUM(p.amount), 0) AS total FROM payments p
+                          JOIN requests r ON r.request_id = p.request_id
+                          JOIN listings l ON l.listing_id = r.listing_id WHERE l.seller_id = :u""", u=user_id)
+        return {"role": role, "listings_total": int(listings["total"] or 0),
+                "listings_open": int(listings["open_count"] or 0),
+                "listings_completed": int(listings["completed"] or 0),
+                "requests_by_status": by_status, "requests_total": sum(by_status.values()),
+                "total_received": float(received["total"])}
+    if role == "DEALER":
+        dealer = get_dealer_by_user(conn, user_id)
+        if not dealer:
+            return {"role": role, "profile_created": False}
+        by_status = _status_counts(_all(conn, "SELECT status, COUNT(*) AS n FROM requests WHERE dealer_id = :d "
+                                              "GROUP BY status", d=dealer["dealer_id"]))
+        finished, completion, rating = dealer_stats(conn, dealer["dealer_id"])
+        ratings = _one(conn, "SELECT COUNT(*) AS n FROM ratings WHERE dealer_id = :d", d=dealer["dealer_id"])
+        paid = _one(conn, """SELECT COALESCE(SUM(p.amount), 0) AS total FROM payments p
+                          JOIN requests r ON r.request_id = p.request_id WHERE r.dealer_id = :d""",
+                    d=dealer["dealer_id"])
+        return {"role": role, "profile_created": True, "business_name": dealer["business_name"],
+                "is_verified": bool(dealer["is_verified"]), "requests_by_status": by_status,
+                "requests_total": sum(by_status.values()), "finished_pickups": finished,
+                "completion_pct": completion, "avg_rating": rating, "rating_count": int(ratings["n"]),
+                "total_paid": float(paid["total"])}
+    pending = list_reviews(conn, pending_only=True)
+    counts = _one(conn, """SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM dealers) AS dealers,
+                                  (SELECT COUNT(*) FROM requests) AS requests""")
+    return {"role": role, "pending_reviews": len(pending), "users_total": int(counts["users"]),
+            "dealers_total": int(counts["dealers"]), "requests_total": int(counts["requests"])}

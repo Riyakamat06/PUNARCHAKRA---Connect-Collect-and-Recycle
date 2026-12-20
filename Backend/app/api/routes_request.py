@@ -191,11 +191,14 @@ def withdraw(request_id: int, user: dict = Depends(require_role("SELLER"))):
 
 
 @router.post("/requests/{request_id}/cancel")
-def cancel(request_id: int, body: NoteIn, user: dict = Depends(require_role("SELLER", "DEALER"))):
+def cancel(request_id: int, body: NoteIn, user: dict = Depends(require_role("SELLER", "DEALER", "ADMIN"))):
     req, role = read_member_request(request_id, user)
-    # After PICKED_UP only the administrator can cancel (BR-15), through the weight review.
+    # After PICKED_UP only the administrator can cancel (BR-15): the administrator uses this
+    # same call (with a note), or the weight review for a flagged weight.
     # check_transition raises 403 for a seller or dealer.
     check_transition(Status(req["status"]), Status.CANCELLED, role)
+    if role is Role.ADMIN and not (body.note or "").strip():
+        raise InvalidRequest("A note is required when the administrator cancels a request.")
     core.cancel_request(request_id, user["uid"], body.note)
     return reply(request_id, user)
 
@@ -217,7 +220,9 @@ def pickup(request_id: int, body: PickupIn, user: dict = Depends(require_role("D
                          "message": f"Weight differs by {check.difference_pct}% "
                                     f"(limit {config.MISMATCH_LIMIT_PERCENT}%). "
                                     "The administrator will review it."})
-    return reply(request_id, user, **({"warnings": warnings} if warnings else {}))
+    result = reply(request_id, user)
+    result["warnings"] = warnings                                   # top level, like the listing response
+    return result
 
 
 @router.post("/requests/{request_id}/weight-response")

@@ -110,3 +110,34 @@ def test_dealer_profile_can_be_saved_with_put(client):
     body["open_days"] = [4, 5]
     saved = client.put("/dealer/profile", headers=dealer, json=body).json()["dealer"]
     assert saved["open_days"] == [4, 5] and saved["capacity_kg"] == 500.0
+
+
+def test_admin_cancels_after_pickup_with_a_note_and_the_warning_is_at_the_top(client):
+    from .api_helpers import make_admin
+    seller, dealer, listing_id, rid = world(client)
+    admin = make_admin(client)
+    post(client, dealer, f"/requests/{rid}/accept")
+    picked = post(client, dealer, f"/requests/{rid}/pickup", actual_kg=80).json()       # 20% lower
+    assert [w["code"] for w in picked["warnings"]] == ["WEIGHT_MISMATCH"]
+    assert post(client, seller, f"/requests/{rid}/cancel", note="x").status_code == 403
+    assert post(client, admin, f"/requests/{rid}/cancel").status_code == 400              # note required
+    done = post(client, admin, f"/requests/{rid}/cancel", note="Seller and dealer disagree")
+    assert done.status_code == 200 and done.json()["request"]["status"] == "CANCELLED"
+    assert client.get(f"/listings/{listing_id}", headers=seller).json()["listing"]["status"] == "OPEN"
+
+
+def test_pickup_inside_the_limit_has_an_empty_warning_list(client):
+    seller, dealer, listing_id, rid = world(client)
+    post(client, dealer, f"/requests/{rid}/accept")
+    assert post(client, dealer, f"/requests/{rid}/pickup", actual_kg=98).json()["warnings"] == []
+
+
+def test_a_photo_up_to_5_mb_is_accepted_and_larger_is_refused(client):
+    from .api_helpers import TINY_PNG
+    seller = register(client, "SELLER", "p@test.in")
+    big = TINY_PNG + b"\x00" * (4 * 1024 * 1024)          # about 4 MB
+    ok = client.post("/uploads", headers=seller, files={"file": ("a.png", big, "image/png")})
+    assert ok.status_code == 201
+    too_big = client.post("/uploads", headers=seller,
+                          files={"file": ("b.png", TINY_PNG + b"\x00" * (5 * 1024 * 1024), "image/png")})
+    assert too_big.status_code == 400

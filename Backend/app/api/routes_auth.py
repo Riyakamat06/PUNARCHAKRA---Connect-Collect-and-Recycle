@@ -3,6 +3,7 @@ routes_auth.py  -  register, log in, and who am I (Engine 3: Interface and Acces
 
     POST /auth/register   create a seller or dealer account
     POST /auth/login      email + password -> a login token
+    GET  /me/summary      figures for the profile page
     GET  /me              the logged-in user's own details
     GET  /categories      the active scrap categories (no login needed)
 """
@@ -12,6 +13,8 @@ from sqlalchemy.exc import IntegrityError
 
 from .. import api_queries as repo
 from ..db import request_connection
+from ..repository import repository as core
+from ..repository.errors import DatabaseRuleError
 from ..errors import AuthError, Conflict, InvalidRequest, NotFound
 from ..security import create_token, hash_password, verify_password
 from .deps import current_user
@@ -29,26 +32,25 @@ def register(body: RegisterIn):
         raise InvalidRequest("Please enter a valid email address.")
     if len(body.password) < MIN_PASSWORD_LENGTH:
         raise InvalidRequest(f"Password must have at least {MIN_PASSWORD_LENGTH} characters.")
-    with request_connection() as conn:
-        try:
-            user_id = repo.create_user(conn, body.name.strip(), body.email,
-                                       hash_password(body.password), body.role, body.phone)
-        except IntegrityError:
+    # Ananya's create_user saves the user and its audit row in one transaction.
+    try:
+        user_id = core.create_user(body.name.strip(), body.email, body.phone, hash_password(body.password),
+                                   body.role)
+    except DatabaseRuleError as error:
+        if "already registered" in error.message:
             raise Conflict("This email is already registered.")
-        repo.audit(conn, user_id, "REGISTER", "user", user_id, body.role)
-        return {"success": True, "user": clean(repo.get_user(conn, user_id))}
+        raise
+    return {"success": True, "user": clean(core.get_user(user_id))}
 
 
 @router.post("/auth/login")
 def login(body: LoginIn):
-    with request_connection() as conn:
-        user = repo.get_user_by_email(conn, body.email)
-        # The same message for "no such email" and "wrong password", so an
-        # attacker cannot find out which emails are registered.
-        if not user or not user["is_active"] or not verify_password(body.password, user["password_hash"]):
-            raise AuthError("Wrong email or password.")
-        return {"success": True, "token": create_token(user["user_id"], user["role"]),
-                "user": clean(user)}
+    user = core.get_user_by_email(body.email)
+    # The same message for "no such email" and "wrong password", so an
+    # attacker cannot find out which emails are registered.
+    if not user or not user["is_active"] or not verify_password(body.password, user["password_hash"]):
+        raise AuthError("Wrong email or password.")
+    return {"success": True, "token": create_token(user["user_id"], user["role"]), "user": clean(user)}
 
 
 @router.get("/auth/me")
@@ -61,6 +63,13 @@ def me(user: dict = Depends(current_user)):
         body = clean(row)
         dealer = repo.get_dealer_by_user(conn, user["uid"]) if row["role"] == "DEALER" else None
         return {"success": True, "user": body, "dealer": clean(dealer)}
+
+
+@router.get("/me/summary")
+def my_summary(user: dict = Depends(current_user)):
+    """Numbers for the profile page: listings, requests by status, money, rating."""
+    with request_connection() as conn:
+        return {"success": True, "summary": repo.summary(conn, user["uid"], user["role"])}
 
 
 @router.get("/categories")
