@@ -4,6 +4,12 @@ import { useAuth } from "../context/AuthContext";
 import ErrorMessage from "../components/ErrorMessage";
 import { ROLE_HOME } from "../utils";
 
+const FEATURES = [
+  ["📍", "Smart dealer matching", "Ranked by price, distance, availability and reliability."],
+  ["🤝", "Negotiate in one place", "Counter-offers and chat on every pickup request."],
+  ["✅", "Transparent pickups", "Live status timeline, weight checks and recorded payments."],
+];
+
 export default function Login() {
   const { user, login } = useAuth();
   const navigate = useNavigate();
@@ -30,19 +36,38 @@ export default function Login() {
   }
 
   return (
-    <form className="card" style={{ maxWidth: 400, margin: "30px auto" }} onSubmit={submit}>
-      <h2>Login to PickWise</h2>
-      <ErrorMessage msg={err} />
-      <label>Email</label>
-      <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-      <label>Password</label>
-      <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
-      <div style={{ marginTop: 14 }}>
+    <div className="auth">
+      <section className="auth-hero">
+        <div className="auth-hero-in">
+          <span className="pill">♻ Circular economy, simplified</span>
+          <h1>Turn your scrap into value.</h1>
+          <p className="lead">
+            PickWise connects scrap sellers with trusted dealers and coordinates the pickup from first offer to final payment.
+          </p>
+          <ul className="features">
+            {FEATURES.map(([icon, title, text]) => (
+              <li key={title}>
+                <span className="ficon" aria-hidden="true">{icon}</span>
+                <div><strong>{title}</strong><span>{text}</span></div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+
+      <form className="authcard" onSubmit={submit}>
+        <h2>Welcome back</h2>
+        <p className="muted">Log in to continue to PickWise.</p>
+        <ErrorMessage msg={err} />
+        <label>Email</label>
+        <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <label>Password</label>
+        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
         <button disabled={busy}>{busy ? "Logging in..." : "Login"}</button>
-      </div>
-      <p className="muted">
-        New here? <Link to="/register">Create an account</Link>
-      </p>
-    </form>
+        <p className="muted">
+          New here? <Link to="/register">Create an account</Link>
+        </p>
+      </form>
+    </div>
   );
 }
