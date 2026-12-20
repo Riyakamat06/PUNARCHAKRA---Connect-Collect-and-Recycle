@@ -90,41 +90,6 @@ def create_listing(seller_id, category_id, est_weight_kg, latitude, longitude,
     return listing_id
 
 
-def build_candidates_query(category_id, seller_lat, seller_lon, max_distance_km, ignore_indexes=False):
-    """Returns (sql, params) of the candidate search. Kept separate so the benchmark script
-    can EXPLAIN and time exactly the query the app runs. ignore_indexes=True adds
-    IGNORE INDEX hints for our search indexes (ONLY used by the benchmark, never by the app)."""
-    d_lat = max_distance_km / 111.0
-    d_lon = max_distance_km / (111.0 * max(math.cos(math.radians(seller_lat)), 0.01))
-    hint_d = "IGNORE INDEX (idx_dealers_lat_lon) " if ignore_indexes else ""
-    hint_m = "IGNORE INDEX (idx_dm_category_dealer) " if ignore_indexes else ""
-    hint_r = "IGNORE INDEX (idx_rates_cat_price) " if ignore_indexes else ""
-    sql = (
-        "SELECT d.dealer_id, d.business_name, d.latitude, d.longitude, d.service_radius_km, "
-        "       d.daily_capacity_kg, d.available_days, d.is_verified, r.price_per_kg, "
-        "       ROUND(ST_Distance_Sphere(POINT(d.longitude, d.latitude), POINT(%s, %s)) / 1000, 3) AS distance_km, "
-        "       COALESCE(st.paid_count, 0)     AS completed_pickups, "
-        "       COALESCE(st.accepted_count, 0) AS accepted_requests, "
-        "       COALESCE(rt.rating_count, 0)   AS rating_count, "
-        "       rt.avg_rating "
-        f"FROM dealers d {hint_d}"
-        f"JOIN dealer_materials m {hint_m}ON m.dealer_id = d.dealer_id AND m.category_id = %s "
-        f"JOIN dealer_rates     r {hint_r}ON r.dealer_id = d.dealer_id AND r.category_id = %s "
-        "LEFT JOIN (SELECT dealer_id, SUM(status = 'PAID') AS paid_count, "
-        "                  SUM(status IN ('ACCEPTED','PICKED_UP','PAID')) AS accepted_count "
-        "           FROM requests GROUP BY dealer_id) st ON st.dealer_id = d.dealer_id "
-        "LEFT JOIN (SELECT dealer_id, COUNT(*) AS rating_count, AVG(stars) AS avg_rating "
-        "           FROM ratings GROUP BY dealer_id) rt ON rt.dealer_id = d.dealer_id "
-        "WHERE d.is_active = TRUE "
-        "  AND d.latitude  BETWEEN %s AND %s "
-        "  AND d.longitude BETWEEN %s AND %s "
-        "ORDER BY d.dealer_id"
-    )
-    params = (seller_lon, seller_lat, category_id, category_id,
-              seller_lat - d_lat, seller_lat + d_lat, seller_lon - d_lon, seller_lon + d_lon)
-    return sql, params
-
-
 def fetch_candidates(category_id, seller_lat, seller_lon, max_distance_km):
     """Raw candidate dealers for Engine 2 (ranking). A square 'bounding box' around the
     seller is used so the (latitude, longitude) index can be used.
@@ -140,7 +105,31 @@ def fetch_candidates(category_id, seller_lat, seller_lon, max_distance_km):
         completed_pickups (int, status PAID), accepted_requests (int, ACCEPTED/PICKED_UP/PAID),
         rating_count (int), avg_rating (float or None)
     """
-    sql, params = build_candidates_query(category_id, seller_lat, seller_lon, max_distance_km)
+    d_lat = max_distance_km / 111.0
+    d_lon = max_distance_km / (111.0 * max(math.cos(math.radians(seller_lat)), 0.01))
+    sql = (
+        "SELECT d.dealer_id, d.business_name, d.latitude, d.longitude, d.service_radius_km, "
+        "       d.daily_capacity_kg, d.available_days, d.is_verified, r.price_per_kg, "
+        "       ROUND(ST_Distance_Sphere(POINT(d.longitude, d.latitude), POINT(%s, %s)) / 1000, 3) AS distance_km, "
+        "       COALESCE(st.paid_count, 0)     AS completed_pickups, "
+        "       COALESCE(st.accepted_count, 0) AS accepted_requests, "
+        "       COALESCE(rt.rating_count, 0)   AS rating_count, "
+        "       rt.avg_rating "
+        "FROM dealers d "
+        "JOIN dealer_materials m ON m.dealer_id = d.dealer_id AND m.category_id = %s "
+        "JOIN dealer_rates     r ON r.dealer_id = d.dealer_id AND r.category_id = %s "
+        "LEFT JOIN (SELECT dealer_id, SUM(status = 'PAID') AS paid_count, "
+        "                  SUM(status IN ('ACCEPTED','PICKED_UP','PAID')) AS accepted_count "
+        "           FROM requests GROUP BY dealer_id) st ON st.dealer_id = d.dealer_id "
+        "LEFT JOIN (SELECT dealer_id, COUNT(*) AS rating_count, AVG(stars) AS avg_rating "
+        "           FROM ratings GROUP BY dealer_id) rt ON rt.dealer_id = d.dealer_id "
+        "WHERE d.is_active = TRUE "
+        "  AND d.latitude  BETWEEN %s AND %s "
+        "  AND d.longitude BETWEEN %s AND %s "
+        "ORDER BY d.dealer_id"
+    )
+    params = (seller_lon, seller_lat, category_id, category_id,
+              seller_lat - d_lat, seller_lat + d_lat, seller_lon - d_lon, seller_lon + d_lon)
     with transaction() as cur:
         cur.execute(sql, params)
         rows = cur.fetchall()
@@ -219,16 +208,21 @@ def dealer_reject(request_id, dealer_user_id):
         write_audit(cur, dealer_user_id, "REQUEST_REJECTED", "REQUEST", request_id)
 
 
-def dealer_counter(request_id, dealer_user_id, counter_price_per_kg):
-    """The ONE counter-offer. A second counter is refused by the database."""
+def dealer_counter(request_id, dealer_user_id, counter_price_per_kg, note=None):
+    """The ONE counter-offer. A second counter is refused by the database.
+    Also writes the offer as a COUNTER chat message in the SAME transaction."""
     with transaction() as cur:
         req = _load_request(cur, request_id)
         _require(req["dealer_user_id"] == dealer_user_id, "Only the requested dealer can counter")
+        price = _money(counter_price_per_kg)
         cur.execute(
             "UPDATE requests SET status = 'COUNTER_OFFER', counter_price_per_kg = %s WHERE request_id = %s",
-            (_money(counter_price_per_kg), request_id),
+            (price, request_id),
         )
-        write_audit(cur, dealer_user_id, "COUNTER_OFFER", "REQUEST", request_id, str(_money(counter_price_per_kg)))
+        cur.execute(
+            "INSERT INTO request_messages (request_id, sender_id, kind, body, amount_per_kg) "
+            "VALUES (%s, %s, 'COUNTER', %s, %s)", (request_id, dealer_user_id, note, price))
+        write_audit(cur, dealer_user_id, "COUNTER_OFFER", "REQUEST", request_id, str(price))
 
 
 def seller_reject_counter(request_id, seller_id):
@@ -261,16 +255,21 @@ def accept_request(request_id, actor_user_id):
         conn.close()
 
 
-def cancel_request(request_id, actor_id):
+def cancel_request(request_id, actor_id, note=None):
     """Seller withdraws, or dealer / admin cancels. (There is no WITHDRAWN status.)
-    If an accepted request is cancelled, the listing becomes OPEN again."""
+    BR-15: once the request is PICKED_UP only an ADMIN may cancel it.
+    The status before cancelling and the note are saved. An accepted request
+    that is cancelled makes the listing OPEN again."""
     with transaction() as cur:
         req = _load_request(cur, request_id)
-        allowed = actor_id in (req["seller_id"], req["dealer_user_id"]) or _user_role(cur, actor_id) == "ADMIN"
+        is_admin = _user_role(cur, actor_id) == "ADMIN"
+        allowed = actor_id in (req["seller_id"], req["dealer_user_id"]) or is_admin
         _require(allowed, "Only the seller, the dealer or an admin can cancel")
-        cur.execute("UPDATE requests SET status = 'CANCELLED' WHERE request_id = %s", (request_id,))
+        _require(req["status"] != "PICKED_UP" or is_admin, "After pickup only an admin can cancel (BR-15)")
+        cur.execute("UPDATE requests SET status = 'CANCELLED', cancelled_from = %s, cancel_note = %s "
+                    "WHERE request_id = %s", (req["status"], note, request_id))
         _reopen_listing_if_held(cur, req)
-        write_audit(cur, actor_id, "REQUEST_CANCELLED", "REQUEST", request_id)
+        write_audit(cur, actor_id, "REQUEST_CANCELLED", "REQUEST", request_id, note)
 
 
 # ------------------------------------------------- pickup, weight, payment
@@ -332,7 +331,7 @@ def admin_review_weight(request_id, admin_id, decision, note):
         write_audit(cur, admin_id, f"WEIGHT_REVIEW_{decision}", "REQUEST", request_id, note)
 
 
-def record_payment(request_id, recorded_by, method="CASH"):
+def record_payment(request_id, recorded_by, method="CASH", reference=None):
     """Record the payment: amount = actual weight x agreed rate (worked out here, checked
     again by the database). Marks the request PAID and the listing COMPLETED.
     Returns the amount (Decimal)."""
@@ -345,8 +344,8 @@ def record_payment(request_id, recorded_by, method="CASH"):
         if w is None or req["agreed_price_per_kg"] is None:
             raise DatabaseRuleError("Payment refused: no recorded weight or no agreed price")
         amount = _money(Decimal(w["actual_weight_kg"]) * Decimal(req["agreed_price_per_kg"]))
-        cur.execute("INSERT INTO payments (request_id, amount, method, recorded_by) VALUES (%s, %s, %s, %s)",
-                    (request_id, amount, method, recorded_by))
+        cur.execute("INSERT INTO payments (request_id, amount, method, reference, recorded_by) "
+                    "VALUES (%s, %s, %s, %s, %s)", (request_id, amount, method, reference, recorded_by))
         cur.execute("UPDATE requests SET status = 'PAID' WHERE request_id = %s", (request_id,))
         cur.execute("UPDATE listings SET status = 'COMPLETED' WHERE listing_id = %s", (req["listing_id"],))
         write_audit(cur, recorded_by, "PAYMENT_RECORDED", "REQUEST", request_id, str(amount))
@@ -363,3 +362,45 @@ def add_rating(request_id, seller_id, stars, review_text=None):
             (request_id, req["dealer_id"], seller_id, stars, review_text),
         )
         write_audit(cur, seller_id, "RATING_ADDED", "REQUEST", request_id, f"{stars} stars")
+
+# ------------------------------------------------------------ chat, timeline
+def _member_check(cur, request_id, user_id):
+    req = _load_request(cur, request_id)
+    _require(user_id in (req["seller_id"], req["dealer_user_id"]) or _user_role(cur, user_id) == "ADMIN",
+             "You are not part of this request")
+    return req
+
+
+def add_message(request_id, sender_id, body):
+    """A plain text chat message between the seller and the dealer of one request."""
+    with transaction() as cur:
+        _load_request(cur, request_id)
+        cur.execute("INSERT INTO request_messages (request_id, sender_id, kind, body) "
+                    "VALUES (%s, %s, 'TEXT', %s)", (request_id, sender_id, body))
+        message_id = cur.lastrowid
+        write_audit(cur, sender_id, "MESSAGE_SENT", "REQUEST", request_id)
+    return message_id
+
+
+def list_messages(request_id, user_id):
+    """The chat of one request, oldest first. Only its seller, dealer or an admin."""
+    with transaction() as cur:
+        _member_check(cur, request_id, user_id)
+        cur.execute(
+            "SELECT m.message_id, m.sender_id, u.name AS sender_name, u.role AS sender_role, "
+            "       m.kind, m.body, m.amount_per_kg, m.created_at "
+            "FROM request_messages m JOIN users u ON u.user_id = m.sender_id "
+            "WHERE m.request_id = %s ORDER BY m.created_at, m.message_id", (request_id,))
+        return cur.fetchall()
+
+
+def get_timeline(request_id, user_id):
+    """Every step of one request, read from the audit log (oldest first)."""
+    with transaction() as cur:
+        _member_check(cur, request_id, user_id)
+        cur.execute(
+            "SELECT a.log_id, a.action, a.actor_id, u.name AS actor_name, a.details, a.created_at "
+            "FROM audit_log a JOIN users u ON u.user_id = a.actor_id "
+            "WHERE a.entity_type = 'REQUEST' AND a.entity_id = %s ORDER BY a.created_at, a.log_id",
+            (request_id,))
+        return cur.fetchall()
