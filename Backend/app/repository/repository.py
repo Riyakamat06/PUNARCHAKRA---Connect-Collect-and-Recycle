@@ -117,7 +117,7 @@ def build_candidates_query(category_id, seller_lat, seller_lon, max_distance_km,
         f"JOIN dealer_materials m {hint_m}ON m.dealer_id = d.dealer_id AND m.category_id = %s "
         f"JOIN dealer_rates     r {hint_r}ON r.dealer_id = d.dealer_id AND r.category_id = %s "
         "LEFT JOIN (SELECT dealer_id, SUM(status = 'PAID') AS paid_count, "
-        "                  SUM(status IN ('ACCEPTED','PICKED_UP','PAID')) AS accepted_count "
+        "                  SUM(status IN ('ACCEPTED','PICKED_UP','PAID') OR COALESCE(cancelled_from, '') IN ('ACCEPTED','PICKED_UP')) AS accepted_count "
         "           FROM requests GROUP BY dealer_id) st ON st.dealer_id = d.dealer_id "
         "LEFT JOIN (SELECT dealer_id, COUNT(*) AS rating_count, AVG(stars) AS avg_rating "
         "           FROM ratings GROUP BY dealer_id) rt ON rt.dealer_id = d.dealer_id "
@@ -143,7 +143,8 @@ def fetch_candidates(category_id, seller_lat, seller_lon, max_distance_km):
         dealer_id, business_name, latitude, longitude, service_radius_km (float),
         daily_capacity_kg (float), available_days (list like ['MON','TUE']),
         is_verified (bool), price_per_kg (float), distance_km (float),
-        completed_pickups (int, status PAID), accepted_requests (int, ACCEPTED/PICKED_UP/PAID),
+        completed_pickups (int, status PAID), accepted_requests (int: requests that were accepted,
+        incl. ones cancelled after acceptance; completion rate = completed_pickups / accepted_requests),
         rating_count (int), avg_rating (float or None)
     """
     sql, params = build_candidates_query(category_id, seller_lat, seller_lon, max_distance_km)
