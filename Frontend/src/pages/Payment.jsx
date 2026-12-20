@@ -31,8 +31,9 @@ export default function Payment() {
     );
   if (!r) return err ? <ErrorMessage msg={err} /> : <Loading />;
 
-  const kg = r.actual_kg ?? r.weight_kg;
-  const rate = r.agreed_rate ?? r.counter_rate ?? r.rate;
+  const wr = r.weight_record || null;
+  const kg = wr?.actual_kg ?? r.actual_kg ?? wr?.estimated_kg ?? r.weight_kg;
+  const rate = r.agreed_rate ?? r.counter_rate ?? r.offered_rate;
   const total = Number(kg) * Number(rate);
 
   async function submit(e) {
@@ -54,7 +55,7 @@ export default function Payment() {
     <form className="card" style={{ maxWidth: 480, margin: "20px auto" }} onSubmit={submit}>
       <h2>Payment</h2>
       <p>
-        {cap(r.category)} · {kg} kg × {rupee(rate)} / kg
+        {cap(r.category)} · {kg ?? "?"} kg × {rupee(rate)} / kg
       </p>
       <h3>Total: {isNaN(total) ? "-" : rupee(total)}</h3>
       <ErrorMessage msg={err} />

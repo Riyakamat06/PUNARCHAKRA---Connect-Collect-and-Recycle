@@ -4,7 +4,7 @@ import { getCategories } from "../services/listingService";
 import { saveProfile, saveRate } from "../services/dealerService";
 import Loading from "../components/Loading";
 import ErrorMessage from "../components/ErrorMessage";
-import { DAYS, cap } from "../utils";
+import { DAYS, cap, rupee } from "../utils";
 
 export default function DealerProfile() {
   const { dealer, refresh } = useAuth();
@@ -17,7 +17,8 @@ export default function DealerProfile() {
     capacity_kg: dealer?.capacity_kg ?? dealer?.capacity ?? "",
     open_days: dealer?.open_days ?? [0, 1, 2, 3, 4],
   });
-  const [rates, setRates] = useState({});
+  const [rates, setRates] = useState({}); // values typed in the boxes
+  const [saved, setSaved] = useState([]); // rates returned by the backend
   const [err, setErr] = useState("");
   const [ok, setOk] = useState("");
   const [busy, setBusy] = useState(false);
@@ -49,20 +50,27 @@ export default function DealerProfile() {
 
     setBusy(true);
     try {
-      await saveProfile({
-        business_name: f.business_name.trim(),
-        latitude: lat,
-        longitude: lon,
-        radius_km: radius,
-        capacity_kg: cap_kg,
-        open_days: f.open_days,
-      });
+      // POST creates the profile the first time, PATCH edits it afterwards.
+      await saveProfile(
+        {
+          business_name: f.business_name.trim(),
+          latitude: lat,
+          longitude: lon,
+          radius_km: radius,
+          capacity_kg: cap_kg,
+          open_days: f.open_days,
+        },
+        !!dealer
+      );
+      // Rates: one category per call, only the boxes you filled in.
       for (const [category, v] of Object.entries(rates)) {
         if (v === "" || v === undefined) continue;
         const n = Number(v);
         if (!(n > 0)) throw new Error(`Rate for ${cap(category)} must be more than 0.`);
-        await saveRate(category, n);
+        const res = await saveRate(category, n);
+        if (Array.isArray(res?.rates)) setSaved(res.rates);
       }
+      setRates({});
       await refresh();
       setOk("Saved.");
     } catch (e2) {
@@ -126,8 +134,15 @@ export default function DealerProfile() {
         ))}
       </div>
 
+      {saved.length > 0 && (
+        <p className="muted">
+          Saved rates:{" "}
+          {saved.map((x) => `${cap(x.category ?? x.category_name ?? "")} ${rupee(x.rate_per_kg ?? x.rate)}`).join(" · ")}
+        </p>
+      )}
+
       <div style={{ marginTop: 16 }}>
-        <button disabled={busy}>{busy ? "Saving..." : "Save profile"}</button>
+        <button disabled={busy}>{busy ? "Saving..." : dealer ? "Save changes" : "Create profile"}</button>
       </div>
     </form>
   );

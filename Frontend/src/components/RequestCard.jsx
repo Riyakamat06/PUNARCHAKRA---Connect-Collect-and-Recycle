@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import * as rs from "../services/requestService";
 import ChatPanel from "./ChatPanel";
@@ -10,6 +10,7 @@ export default function RequestCard({ r, role, onChanged }) {
   const id = rid(r);
   const s = stat(r);
   const isDealer = role === "DEALER";
+  const [detail, setDetail] = useState(null); // GET /requests/{id}: weight_record, payment, mismatch_review, rating
   const [open, setOpen] = useState(null); // "chat" | "timeline" | null
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -17,6 +18,22 @@ export default function RequestCard({ r, role, onChanged }) {
   const [note, setNote] = useState("");
   const [stars, setStars] = useState(5);
   const [review, setReview] = useState("");
+
+  // The list does not carry actual_kg or payment, so load the detail and refresh it when status changes.
+  useEffect(() => {
+    let off = false;
+    rs.getRequest(id)
+      .then((d) => !off && setDetail(d))
+      .catch(() => {});
+    return () => {
+      off = true;
+    };
+  }, [id, s, r.counter_rate]);
+
+  const d = { ...r, ...(detail || {}) };
+  const wr = d.weight_record || null;
+  const payment = d.payment || null;
+  const actualKg = wr?.actual_kg ?? d.actual_kg ?? null;
 
   async function run(fn) {
     setBusy(true);
@@ -36,9 +53,10 @@ export default function RequestCard({ r, role, onChanged }) {
   const counter = s.includes("COUNTER");
   const accepted = ["ACCEPTED", "SCHEDULED"].includes(s);
   const pickedUp = s.includes("PICKED");
-  const paid = s === "PAID" || !!r.payment;
-  const needsWeight = !isDealer && (r.weight_response_required || s.includes("WEIGHT"));
-  const rate = r.agreed_rate ?? r.counter_rate ?? r.rate;
+  const paid = s === "PAID" || !!payment;
+  const needsWeight =
+    !isDealer && !paid && (s.includes("WEIGHT") || (wr?.is_mismatch && pickedUp && !d.mismatch_review));
+  const rate = d.agreed_rate ?? d.counter_rate ?? d.offered_rate;
   const toggle = (k) => setOpen(open === k ? null : k);
 
   const doPickup = () => {
@@ -53,25 +71,26 @@ export default function RequestCard({ r, role, onChanged }) {
     <div className="card">
       <div className="row" style={{ justifyContent: "space-between" }}>
         <strong>
-          {cap(r.category || "Request")} · {r.weight_kg ?? "?"} kg
+          {cap(d.category || "Request")} · {d.weight_kg ?? wr?.estimated_kg ?? "?"} kg
         </strong>
         <span className="badge">{label(s)}</span>
       </div>
 
       <div className="muted">
-        {isDealer ? r.seller_name && `Seller: ${r.seller_name}` : r.business_name && `Dealer: ${r.business_name}`}
-        {r.window_start && ` · Window ${r.window_start}–${r.window_end}`}
-        {r.preferred_date && ` · ${r.preferred_date}`}
+        {isDealer ? d.seller_name && `Seller: ${d.seller_name}` : d.business_name && `Dealer: ${d.business_name}`}
+        {d.window_start && ` · Window ${d.window_start}–${d.window_end}`}
+        {d.preferred_date && ` · ${d.preferred_date}`}
       </div>
       <div>
         Rate: {rupee(rate)} / kg
-        {r.actual_kg != null && ` · Actual weight: ${r.actual_kg} kg`}
+        {actualKg != null && ` · Actual weight: ${actualKg} kg`}
       </div>
-      {r.payment && (
+      {d.cancel_note && <div className="muted">Cancel note: {d.cancel_note}</div>}
+      {payment && (
         <div className="success">
-          Paid via {label(r.payment.method)}
-          {r.payment.reference ? ` (ref ${r.payment.reference})` : ""}
-          {r.payment.amount != null ? ` · ${rupee(r.payment.amount)}` : ""}
+          Paid via {label(payment.method)}
+          {payment.reference ? ` (ref ${payment.reference})` : ""}
+          {payment.amount != null ? ` · ${rupee(payment.amount)}` : ""}
         </div>
       )}
 
@@ -113,7 +132,10 @@ export default function RequestCard({ r, role, onChanged }) {
 
       {needsWeight && (
         <div className="warn">
-          The dealer recorded a different weight{r.actual_kg != null ? ` (${r.actual_kg} kg)` : ""}. Do you agree?
+          The dealer recorded {actualKg != null ? `${actualKg} kg` : "a different weight"}
+          {wr?.estimated_kg != null ? ` (you estimated ${wr.estimated_kg} kg` : ""}
+          {wr?.difference_pct != null ? `, ${Number(wr.difference_pct).toFixed(1)}% difference` : ""}
+          {wr?.estimated_kg != null ? ")" : ""}. Do you agree?
           <div className="row" style={{ marginTop: 8 }}>
             <button disabled={busy} onClick={() => act("weight-response", { response: "AGREE" })}>Agree</button>
             <button className="danger" disabled={busy} onClick={() => act("weight-response", { response: "DISAGREE" })}>
@@ -122,6 +144,7 @@ export default function RequestCard({ r, role, onChanged }) {
           </div>
         </div>
       )}
+      {d.mismatch_review && <div className="muted">Weight dispute is with the admin for review.</div>}
 
       {(accepted || pickedUp) && !paid && (
         <div className="row" style={{ marginTop: 10 }}>
@@ -137,7 +160,7 @@ export default function RequestCard({ r, role, onChanged }) {
         </div>
       )}
 
-      {!isDealer && paid && !r.rating && (
+      {!isDealer && paid && !d.rating && (
         <div className="row" style={{ marginTop: 10 }}>
           <select style={{ maxWidth: 110 }} value={stars} onChange={(e) => setStars(e.target.value)}>
             {[5, 4, 3, 2, 1].map((n) => (
@@ -153,11 +176,11 @@ export default function RequestCard({ r, role, onChanged }) {
           <button disabled={busy} onClick={doRating}>Rate dealer</button>
         </div>
       )}
-      {r.rating && <div className="muted">Rated {r.rating.stars ?? r.rating} ★</div>}
+      {d.rating && <div className="muted">Rated {d.rating.stars ?? d.rating} ★</div>}
 
-      {open === "chat" && <ChatPanel request={r} role={role} onChanged={onChanged} />}
+      {open === "chat" && <ChatPanel request={d} role={role} onChanged={onChanged} />}
       {open === "timeline" && <Timeline requestId={id} />}
-      <div className="muted" style={{ marginTop: 6 }}>{fmtDate(r.created_at)}</div>
+      <div className="muted" style={{ marginTop: 6 }}>{fmtDate(d.created_at)}</div>
     </div>
   );
 }
