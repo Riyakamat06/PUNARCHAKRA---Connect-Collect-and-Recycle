@@ -128,6 +128,20 @@ FR numbers are from the Gate 1 document. A test name is the rule ID from section
 | FR-23 | Duplicate listing | OR-01 | Passed |
 | FR-24 | Audit log | OR-03 | Blocked (not built yet) |
 
+## 11. Gate 1 hard filters and ordering rule to tests
+| Gate 1 ID | Rule (short) | Tests | Status |
+|---|---|---|---|
+| H1 | Material | HF-01 | Passed |
+| H2 | Service radius or search distance | HF-02, HF-03, HF-06 | Passed |
+| H3 | Capacity | HF-04 | Passed |
+| H4 | E-waste only verified dealers | HF-05 | Passed |
+| FL-01 | Verified dealers only (optional switch; always on for e-waste) | HF-05 | Partly passed (e-waste case only; the optional switch is not in the code on main) |
+| FL-02 | Minimum rating | - | No test yet (not in the code on main) |
+| FL-03 | Minimum price per kg | - | No test yet (not in the code on main) |
+| Step 2 and 3 | Four factor scores, weighted total, weights from the table | RK-01 to RK-05, RK-08 | Passed (table needs database) |
+| Step 5 | Tie-break: reliability, then distance, then lower dealer ID | RK-09, RK-10, test_everything_equal_lower_dealer_id_comes_first | Partly passed (the 4-decimal rounding of scores has no test) |
+| Step 6 | Top 10 with a min-heap, factor reasons, "best 10 of N" flag | RK-11, RK-12, RK-13 | Passed |
+
 Summary: 24 FRs. Passed 6, Partly passed 14, No test yet 3, Blocked 1.
 
-Gate 1 items with no test and not yet in the table above: FL-02 and FL-03 (minimum rating and minimum price filters), SF-05 (preferred date within the next 7 days), NFR-09 (photos JPG or PNG, up to 5 MB). Ask Engine 2 and Engine 3 whether the code has them.
+Gate 1 items with no test: FL-02 and FL-03 (minimum rating and minimum price) and the optional FL-01 switch are not in the code on main. SF-05 (preferred date within the next 7 days) and NFR-09 (photos JPG or PNG, up to 5 MB) are not tested.
