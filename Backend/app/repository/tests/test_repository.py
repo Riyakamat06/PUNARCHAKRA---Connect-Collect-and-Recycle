@@ -470,3 +470,32 @@ def test_verify_dealer_unlocks_ewaste():
     assert create_request(SELLER, lid, did, **WHEN)
     with pytest.raises(Exception):
         verify_dealer(99999999, ADMIN)
+
+
+# ------------------------------------------------ Riya's requests (20 Dec)
+def test_accept_audits_each_auto_cancelled_request():
+    lid = new_listing()
+    r1 = create_request(SELLER, lid, 1, **WHEN)
+    r2 = create_request(SELLER, lid, 2, **WHEN)
+    r3 = create_request(SELLER, lid, 3, **WHEN)
+    dealer_counter(r3, D3_USER, 37)
+    accept_request(r1, D1_USER)
+    for rid, was in ((r2, "REQUESTED"), (r3, "COUNTER_OFFER")):
+        r = row("SELECT status, cancel_note, cancelled_from FROM requests WHERE request_id=%s", rid)
+        assert (r["status"], r["cancel_note"], r["cancelled_from"]) == ("CANCELLED", "Another dealer was accepted", was)
+        t = get_timeline(rid, SELLER)
+        assert t[-1]["action"] == "REQUEST_CANCELLED" and "another dealer was accepted" in t[-1]["details"]
+    assert [e["action"] for e in get_timeline(r1, SELLER)][-1] == "REQUEST_ACCEPTED"
+
+
+def test_completion_rate_inputs_count_cancel_after_accept():
+    uid = create_user("Rate Dealer", fresh_email(), None, "H", "DEALER")
+    did = create_dealer_profile(uid, "Rate Metals", 15.3650, 75.1245, 12, 800, {METAL: 30})
+    rid = create_request(SELLER, new_listing(), did, **WHEN)            # accepted and paid
+    accept_request(rid, uid); mark_picked_up(rid, uid)
+    record_weight(rid, uid, 40); seller_confirm_weight(rid, SELLER, True); record_payment(rid, uid)
+    rid2 = create_request(SELLER, new_listing(), did, **WHEN)           # accepted, then cancelled
+    accept_request(rid2, uid); cancel_request(rid2, SELLER)
+    create_request(SELLER, new_listing(), did, **WHEN)                  # only waiting: not counted
+    d = {x["dealer_id"]: x for x in fetch_candidates(METAL, 15.3650, 75.1245, 5)}[did]
+    assert (d["completed_pickups"], d["accepted_requests"]) == (1, 2)
