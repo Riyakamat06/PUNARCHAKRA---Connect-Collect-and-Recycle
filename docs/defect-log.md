@@ -20,16 +20,18 @@ Engine 4 never edits another engine's files.
 - Low: wrong message, spelling, or layout.
 
 ## Test results so far
-- Run date: ___ December 2026 (fill in the date you ran the tests)
-- Backend (pytest, branch main): 233 passed, 0 failed. Engine 4 wrote 191 of them and Engine 2 wrote 42.
-- Frontend (Jest, old lowercase frontend/ folder): 36 passed, 0 failed.
-- Not run yet: concurrency test, database timing, API tests, end-to-end tests, tests of the real Frontend/ screens.
-- Screens in Frontend/ still use fixed sample data. Only login and register reach the backend. No screen is claimed to be tested end to end.
+- Run date: 20 December 2026 (backend and frontend run on the Engine 4 laptop).
+- Backend (pytest, branch main): 234 passed, 0 failed. Engine 4 wrote 192 of them and Engine 2 wrote 42.
+- Frontend (Jest, Frontend/ folder): 71 passed, 0 failed.
+- API tests (test_end_to_end.py, test_api_rules.py): written and run once on the api-integration branch with MySQL 8.0 in a separate workspace. They are not on main yet and have not been run on the Engine 4 laptop. They found DEF-002 and DEF-003 below.
+- Not run yet: concurrency test, database timing, manual tests, tests of the page contents in Frontend/ (the Jest tests check only role access, login state and helpers; the pages are replaced by fake text). No screen is claimed to be tested end to end.
 
 ## Defects
 | ID | Found by | Engine owner | Severity | Steps to repeat | Expected | Actual | Root cause | Status |
 |---|---|---|---|---|---|---|---|---|
-| DEF-001 | Engine 4 testing of the hard filter on distance (scenario H-06, values exactly on the limit) | Engine 2 (Riya) | Medium | A dealer exactly 10 km from the listing with a search distance of 10 km. Exact coordinates not recorded; to be added from Riya. | The dealer is kept, because a value exactly on the limit is allowed. | The distance was measured as 10.0000000001 km, so the dealer was wrongly removed. | Floating-point error in the distance calculation. | Fixed (distance is now rounded to 3 decimals). H-06 passes on main. |
+| DEF-001 | Engine 4 testing of the hard filter on distance (scenario H-06, values exactly on the limit) | Engine 2 (Riya) | Medium | Seller (15.3647, 75.1240), dealer (15.454632182141447, 75.1240), search distance 10 km. The raw distance is 10.0000024 km. | The dealer is kept, because a value exactly on the limit is allowed. | The distance was measured as slightly above 10 km (first seen as 10.0000000001), so the dealer was wrongly removed. | Floating-point error in the distance calculation. | Retested. Fixed by rounding the distance to 3 decimals. test_def001_dealer_at_10_km_by_rounding_is_accepted_at_10_km_search passes on main. |
+| DEF-002 | test_after_pickup_the_administrator_can_cancel (API, FR-16) | Engine 2 (Riya) | Medium | Register a seller, a dealer and an administrator. Accept and pick up a request. Call POST /requests/{id}/cancel as the administrator with a note. | The administrator can cancel after Picked Up (only the administrator can). | 403 ROLE_NOT_ALLOWED: "This action is for: SELLER, DEALER". | Not yet explained by the owner. | Open |
+| DEF-003 | test_a_3_mb_png_is_accepted_because_the_limit_is_5_mb (API, NFR-09) | Engine 2 (Riya) | Medium | Register a seller. Call POST /uploads with a 3 MB PNG. | The photo is accepted (limit is 5 MB). | 400 INVALID_PHOTOS: "A photo must be at most 2 MB." | Not yet explained by the owner. | Open |
 
 ## Decisions
 - BR-22 (few dealers warning), decided by Riya in writing, 18 December 2026:
@@ -37,10 +39,12 @@ Engine 4 never edits another engine's files.
   - 1 or 2 eligible dealers: FEW_DEALERS warning.
   - 3 or more: no warning.
   - Tests Z-01 to Z-04 in test_zero_dealers.py all pass (merged in PR #4).
+- Known limit (not a defect), Riya, 20 December 2026: the duplicate check rounds weights to the nearest 5 kg, and halves go to the even number. 7.5 kg and 12.5 kg both become 10 kg. Not changed; accepted for now.
+- A dealer with 3 or more finished pickups and no rating gets 50 for the rating half. This stays provisional until the dealer interviews (Riya, 20 December 2026).
 
 ## Summary
-- Total defects: 1
-- Open: 0
-- Fixed: 1
-- Retested: 0
+- Total defects: 3
+- Open: 2
+- Fixed: 0
+- Retested: 1
 - Closed: 0
