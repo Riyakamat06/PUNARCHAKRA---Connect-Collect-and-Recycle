@@ -4,12 +4,29 @@
 -- request status lives in `requests`, 4 ranking factors, 2 profiles.
 -- Needs MySQL 8.0.16+ (working CHECK constraints).
 -- Run order: schema.sql -> triggers.sql -> indexes.sql -> seed_dummy_data.sql
--- WARNING: this file DROPS and recreates the database.
+-- DEV ONLY: this file deletes all 15 tables (and their data) before recreating them.
+-- It never drops the database itself.
 -- =====================================================================
 
-DROP DATABASE IF EXISTS punarchakra;
-CREATE DATABASE punarchakra CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE DATABASE IF NOT EXISTS punarchakra CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE punarchakra;
+
+-- DEV ONLY - deletes data. Children first, parents last.
+DROP TABLE IF EXISTS audit_log;
+DROP TABLE IF EXISTS mismatch_reviews;
+DROP TABLE IF EXISTS ratings;
+DROP TABLE IF EXISTS payments;
+DROP TABLE IF EXISTS weight_records;
+DROP TABLE IF EXISTS request_messages;
+DROP TABLE IF EXISTS requests;
+DROP TABLE IF EXISTS listing_photos;
+DROP TABLE IF EXISTS listings;
+DROP TABLE IF EXISTS ranking_weights;
+DROP TABLE IF EXISTS dealer_rates;
+DROP TABLE IF EXISTS dealer_materials;
+DROP TABLE IF EXISTS dealers;
+DROP TABLE IF EXISTS categories;
+DROP TABLE IF EXISTS users;
 
 -- 1. users ------------------------------------------------------------
 CREATE TABLE users (
@@ -97,7 +114,7 @@ CREATE TABLE listings (
     created_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_listings_seller   FOREIGN KEY (seller_id)   REFERENCES users(user_id),
     CONSTRAINT fk_listings_category FOREIGN KEY (category_id) REFERENCES categories(category_id),
-    CONSTRAINT ck_listings_weight   CHECK (est_weight_kg > 0 AND est_weight_kg <= 5000),
+    CONSTRAINT ck_listings_weight   CHECK (est_weight_kg >= 1 AND est_weight_kg <= 1000),
     CONSTRAINT ck_listings_lat      CHECK (latitude  BETWEEN -90  AND 90),
     CONSTRAINT ck_listings_lon      CHECK (longitude BETWEEN -180 AND 180),
     CONSTRAINT ck_listings_status   CHECK (status IN ('OPEN','ACCEPTED','COMPLETED','CANCELLED'))
@@ -136,6 +153,8 @@ CREATE TABLE requests (
     preferred_date       DATE          NOT NULL,
     window_start         TIME          NOT NULL,
     window_end           TIME          NOT NULL,
+    cancel_note          VARCHAR(300)  NULL,           -- why it was cancelled
+    cancelled_from       VARCHAR(14)   NULL,           -- status before cancelling
     created_at           TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at           TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     accepted_listing_id  INT GENERATED ALWAYS AS
@@ -178,18 +197,38 @@ CREATE TABLE weight_records (
     CONSTRAINT ck_weight_decision CHECK (seller_decision IS NULL OR seller_decision IN ('AGREE','DISAGREE'))
 ) ENGINE=InnoDB;
 
+-- 9b. request_messages (chat between seller and dealer; a COUNTER message carries a price)
+CREATE TABLE request_messages (
+    message_id    BIGINT AUTO_INCREMENT PRIMARY KEY,
+    request_id    INT           NOT NULL,
+    sender_id     INT           NOT NULL,
+    kind          ENUM('TEXT','COUNTER') NOT NULL,
+    body          VARCHAR(500)  NULL,
+    amount_per_kg DECIMAL(10,2) NULL,
+    created_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_messages_request_time (request_id, created_at),
+    CONSTRAINT fk_messages_request FOREIGN KEY (request_id) REFERENCES requests(request_id),
+    CONSTRAINT fk_messages_sender  FOREIGN KEY (sender_id)  REFERENCES users(user_id),
+    CONSTRAINT ck_messages_counter CHECK (kind <> 'COUNTER' OR (amount_per_kg IS NOT NULL AND amount_per_kg > 0)),
+    CONSTRAINT ck_messages_text    CHECK (kind <> 'TEXT' OR (body IS NOT NULL AND CHAR_LENGTH(TRIM(body)) > 0))
+    -- "sender must be the seller or the dealer, and the request must be open" is in triggers.sql
+) ENGINE=InnoDB;
+
 -- 10. payments (the platform only RECORDS payments) ---------------------
 CREATE TABLE payments (
     payment_id  INT AUTO_INCREMENT PRIMARY KEY,
     request_id  INT           NOT NULL,
     amount      DECIMAL(10,2) NOT NULL,
     method      VARCHAR(20)   NOT NULL DEFAULT 'CASH',
+    reference   VARCHAR(60)   NULL,
     recorded_by INT           NOT NULL,
     recorded_at TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT uq_payments_request UNIQUE (request_id),
     CONSTRAINT fk_payments_request  FOREIGN KEY (request_id)  REFERENCES requests(request_id),
     CONSTRAINT fk_payments_recorder FOREIGN KEY (recorded_by) REFERENCES users(user_id),
-    CONSTRAINT ck_payments_amount   CHECK (amount > 0)
+    CONSTRAINT ck_payments_amount   CHECK (amount > 0),
+    CONSTRAINT ck_payments_method   CHECK (method IN ('CASH','UPI','BANK_TRANSFER')),
+    CONSTRAINT ck_payments_reference CHECK (method = 'CASH' OR (reference IS NOT NULL AND CHAR_LENGTH(TRIM(reference)) > 0))
     -- amount = final weight x agreed rate is enforced in triggers.sql
 ) ENGINE=InnoDB;
 

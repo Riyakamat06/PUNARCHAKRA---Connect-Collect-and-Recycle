@@ -14,8 +14,9 @@
 --   2. checks the caller is the right person and the listing is still OPEN,
 --   3. marks this request ACCEPTED with the agreed price,
 --   4. marks the listing ACCEPTED,
---   5. cancels the other pending requests for that listing,
---   6. writes an audit_log row.
+--   5. cancels the other pending requests for that listing (note, cancelled_from and
+--      one audit_log row each),
+--   6. writes an audit_log row for the accept.
 -- If anything fails, everything is rolled back and an error message comes back.
 -- =====================================================================
 USE punarchakra;
@@ -80,7 +81,18 @@ BEGIN
 
     UPDATE listings SET status = 'ACCEPTED' WHERE listing_id = v_listing_id;
 
-    UPDATE requests SET status = 'CANCELLED'
+    -- one audit row per auto-cancelled request, so its timeline shows "cancelled"
+    INSERT INTO audit_log (actor_id, action, entity_type, entity_id, details)
+    SELECT p_actor_id, 'REQUEST_CANCELLED', 'REQUEST', request_id,
+           CONCAT('Auto-cancelled: another dealer was accepted (was ', status, ')')
+      FROM requests
+     WHERE listing_id = v_listing_id AND request_id <> p_request_id
+       AND status IN ('REQUESTED','COUNTER_OFFER');
+
+    -- cancelled_from must be set BEFORE status (MySQL assigns left to right)
+    UPDATE requests SET cancelled_from = status,
+                        cancel_note = 'Another dealer was accepted',
+                        status = 'CANCELLED'
      WHERE listing_id = v_listing_id AND request_id <> p_request_id
        AND status IN ('REQUESTED','COUNTER_OFFER');
 
