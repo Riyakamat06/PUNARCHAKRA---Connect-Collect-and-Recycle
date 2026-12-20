@@ -1,6 +1,6 @@
 import { api, post, put } from "./api";
 
-// Riya's final names: POST creates (201), PATCH edits, PUT /dealer/rates takes ONE category per call.
+// Final cheat sheet: POST creates (201), PATCH edits, PUT /dealer/rates takes ONE category per call.
 export const saveProfile = (body, exists) =>
   exists ? api("/dealer/profile", { method: "PATCH", body }) : post("/dealer/profile", body);
 

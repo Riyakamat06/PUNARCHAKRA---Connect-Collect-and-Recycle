@@ -32,7 +32,7 @@ export default function Payment() {
   if (!r) return err ? <ErrorMessage msg={err} /> : <Loading />;
 
   const wr = r.weight_record || null;
-  const kg = wr?.actual_kg ?? r.actual_kg ?? wr?.estimated_kg ?? r.weight_kg;
+  const kg = wr?.actual_kg ?? r.actual_kg ?? wr?.estimated_kg ?? r.listing_weight_kg;
   const rate = r.agreed_rate ?? r.counter_rate ?? r.offered_rate;
   const total = Number(kg) * Number(rate);
 

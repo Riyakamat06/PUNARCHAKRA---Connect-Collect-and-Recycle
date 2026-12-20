@@ -6,6 +6,7 @@ import Timeline from "./Timeline";
 import ErrorMessage from "./ErrorMessage";
 import { rid, stat, label, rupee, cap, fmtDate } from "../utils";
 
+// Statuses: REQUESTED, COUNTER_OFFER, ACCEPTED, PICKED_UP, PAID, REJECTED, CANCELLED
 export default function RequestCard({ r, role, onChanged }) {
   const id = rid(r);
   const s = stat(r);
@@ -49,13 +50,13 @@ export default function RequestCard({ r, role, onChanged }) {
   }
   const act = (name, body) => run(() => rs.action(id, name, body));
 
-  const pending = ["REQUESTED", "PENDING", "SENT"].includes(s);
-  const counter = s.includes("COUNTER");
-  const accepted = ["ACCEPTED", "SCHEDULED"].includes(s);
-  const pickedUp = s.includes("PICKED");
+  const pending = s === "REQUESTED";
+  const counter = s === "COUNTER_OFFER";
+  const accepted = s === "ACCEPTED";
+  const pickedUp = s === "PICKED_UP";
   const paid = s === "PAID" || !!payment;
-  const needsWeight =
-    !isDealer && !paid && (s.includes("WEIGHT") || (wr?.is_mismatch && pickedUp && !d.mismatch_review));
+  // Seller must answer the weight when picked up, a weight record exists and no response yet.
+  const needsWeight = !isDealer && pickedUp && !!wr && (wr.seller_response === null || wr.seller_response === undefined);
   const rate = d.agreed_rate ?? d.counter_rate ?? d.offered_rate;
   const toggle = (k) => setOpen(open === k ? null : k);
 
@@ -71,7 +72,7 @@ export default function RequestCard({ r, role, onChanged }) {
     <div className="card">
       <div className="row" style={{ justifyContent: "space-between" }}>
         <strong>
-          {cap(d.category || "Request")} · {d.weight_kg ?? wr?.estimated_kg ?? "?"} kg
+          {cap(d.category || "Request")} · {d.listing_weight_kg ?? wr?.estimated_kg ?? "?"} kg
         </strong>
         <span className="badge">{label(s)}</span>
       </div>
@@ -132,7 +133,7 @@ export default function RequestCard({ r, role, onChanged }) {
 
       {needsWeight && (
         <div className="warn">
-          The dealer recorded {actualKg != null ? `${actualKg} kg` : "a different weight"}
+          The dealer recorded {actualKg != null ? `${actualKg} kg` : "a weight"}
           {wr?.estimated_kg != null ? ` (you estimated ${wr.estimated_kg} kg` : ""}
           {wr?.difference_pct != null ? `, ${Number(wr.difference_pct).toFixed(1)}% difference` : ""}
           {wr?.estimated_kg != null ? ")" : ""}. Do you agree?
@@ -146,7 +147,7 @@ export default function RequestCard({ r, role, onChanged }) {
       )}
       {d.mismatch_review && <div className="muted">Weight dispute is with the admin for review.</div>}
 
-      {(accepted || pickedUp) && !paid && (
+      {accepted && !paid && (
         <div className="row" style={{ marginTop: 10 }}>
           <input
             style={{ flex: 1 }}
@@ -154,7 +155,7 @@ export default function RequestCard({ r, role, onChanged }) {
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />
-          <button className="danger" disabled={busy || pickedUp} onClick={() => act("cancel", { note: note || undefined })}>
+          <button className="danger" disabled={busy} onClick={() => act("cancel", { note: note || undefined })}>
             Cancel pickup
           </button>
         </div>

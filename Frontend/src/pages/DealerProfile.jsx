@@ -13,8 +13,8 @@ export default function DealerProfile() {
     business_name: dealer?.business_name ?? "",
     latitude: dealer?.latitude ?? "",
     longitude: dealer?.longitude ?? "",
-    radius_km: dealer?.radius_km ?? dealer?.service_radius_km ?? "10",
-    capacity_kg: dealer?.capacity_kg ?? dealer?.capacity ?? "",
+    service_radius_km: dealer?.service_radius_km ?? "10",
+    capacity_kg: dealer?.capacity_kg ?? "",
     open_days: dealer?.open_days ?? [0, 1, 2, 3, 4],
   });
   const [rates, setRates] = useState({}); // values typed in the boxes
@@ -40,7 +40,7 @@ export default function DealerProfile() {
     e.preventDefault();
     setErr("");
     setOk("");
-    const lat = Number(f.latitude), lon = Number(f.longitude), radius = Number(f.radius_km), cap_kg = Number(f.capacity_kg);
+    const lat = Number(f.latitude), lon = Number(f.longitude), radius = Number(f.service_radius_km), cap_kg = Number(f.capacity_kg);
     if (!f.business_name.trim()) return setErr("Business name is required.");
     if (f.latitude === "" || isNaN(lat) || lat < -90 || lat > 90) return setErr("Latitude must be between -90 and 90.");
     if (f.longitude === "" || isNaN(lon) || lon < -180 || lon > 180) return setErr("Longitude must be between -180 and 180.");
@@ -56,7 +56,7 @@ export default function DealerProfile() {
           business_name: f.business_name.trim(),
           latitude: lat,
           longitude: lon,
-          radius_km: radius,
+          service_radius_km: radius,
           capacity_kg: cap_kg,
           open_days: f.open_days,
         },
@@ -101,7 +101,7 @@ export default function DealerProfile() {
         </div>
         <div>
           <label>Service radius (km)</label>
-          <input type="number" min="1" value={f.radius_km} onChange={set("radius_km")} />
+          <input type="number" min="1" value={f.service_radius_km} onChange={set("service_radius_km")} />
         </div>
         <div>
           <label>Capacity (kg)</label>
