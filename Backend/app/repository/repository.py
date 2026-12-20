@@ -62,6 +62,12 @@ def _require(condition, message):
         raise NotAllowedError(message)
 
 
+def _require_party(cur, req, user_id):
+    """Only the seller, the dealer or an admin of this request may read it."""
+    _require(user_id in (req["seller_id"], req["dealer_user_id"]) or _user_role(cur, user_id) == "ADMIN",
+             "Only the seller, the dealer or an admin can view this request")
+
+
 def _reopen_listing_if_held(cur, req):
     """After a cancelled ACCEPTED / PICKED_UP request, free the listing again."""
     if req["status"] in ("ACCEPTED", "PICKED_UP") and req["listing_status"] == "ACCEPTED":
@@ -111,7 +117,7 @@ def build_candidates_query(category_id, seller_lat, seller_lon, max_distance_km,
         f"JOIN dealer_materials m {hint_m}ON m.dealer_id = d.dealer_id AND m.category_id = %s "
         f"JOIN dealer_rates     r {hint_r}ON r.dealer_id = d.dealer_id AND r.category_id = %s "
         "LEFT JOIN (SELECT dealer_id, SUM(status = 'PAID') AS paid_count, "
-        "                  SUM(status IN ('ACCEPTED','PICKED_UP','PAID')) AS accepted_count "
+        "                  SUM(status IN ('ACCEPTED','PICKED_UP','PAID') OR COALESCE(cancelled_from, '') IN ('ACCEPTED','PICKED_UP')) AS accepted_count "
         "           FROM requests GROUP BY dealer_id) st ON st.dealer_id = d.dealer_id "
         "LEFT JOIN (SELECT dealer_id, COUNT(*) AS rating_count, AVG(stars) AS avg_rating "
         "           FROM ratings GROUP BY dealer_id) rt ON rt.dealer_id = d.dealer_id "
@@ -137,7 +143,8 @@ def fetch_candidates(category_id, seller_lat, seller_lon, max_distance_km):
         dealer_id, business_name, latitude, longitude, service_radius_km (float),
         daily_capacity_kg (float), available_days (list like ['MON','TUE']),
         is_verified (bool), price_per_kg (float), distance_km (float),
-        completed_pickups (int, status PAID), accepted_requests (int, ACCEPTED/PICKED_UP/PAID),
+        completed_pickups (int, status PAID), accepted_requests (int: requests that were accepted,
+        incl. ones cancelled after acceptance; completion rate = completed_pickups / accepted_requests),
         rating_count (int), avg_rating (float or None)
     """
     sql, params = build_candidates_query(category_id, seller_lat, seller_lon, max_distance_km)
@@ -219,16 +226,18 @@ def dealer_reject(request_id, dealer_user_id):
         write_audit(cur, dealer_user_id, "REQUEST_REJECTED", "REQUEST", request_id)
 
 
-def dealer_counter(request_id, dealer_user_id, counter_price_per_kg):
-    """The ONE counter-offer. A second counter is refused by the database."""
+def dealer_counter(request_id, dealer_user_id, price, note=None):
+    """The ONE counter-offer. Also posts a COUNTER message (price + optional note) in the
+    same transaction, so the chat shows it. A second counter is refused by the database."""
+    price = _money(price)
     with transaction() as cur:
         req = _load_request(cur, request_id)
         _require(req["dealer_user_id"] == dealer_user_id, "Only the requested dealer can counter")
-        cur.execute(
-            "UPDATE requests SET status = 'COUNTER_OFFER', counter_price_per_kg = %s WHERE request_id = %s",
-            (_money(counter_price_per_kg), request_id),
-        )
-        write_audit(cur, dealer_user_id, "COUNTER_OFFER", "REQUEST", request_id, str(_money(counter_price_per_kg)))
+        cur.execute("UPDATE requests SET status = 'COUNTER_OFFER', counter_price_per_kg = %s WHERE request_id = %s",
+                    (price, request_id))
+        cur.execute("INSERT INTO request_messages (request_id, sender_id, kind, body, amount_per_kg) "
+                    "VALUES (%s, %s, 'COUNTER', %s, %s)", (request_id, dealer_user_id, note, price))
+        write_audit(cur, dealer_user_id, "COUNTER_OFFER", "REQUEST", request_id, str(price))
 
 
 def seller_reject_counter(request_id, seller_id):
@@ -261,16 +270,20 @@ def accept_request(request_id, actor_user_id):
         conn.close()
 
 
-def cancel_request(request_id, actor_id):
+def cancel_request(request_id, actor_id, note=None):
     """Seller withdraws, or dealer / admin cancels. (There is no WITHDRAWN status.)
-    If an accepted request is cancelled, the listing becomes OPEN again."""
+    BR-15: once the status is PICKED_UP, only an ADMIN may cancel. The note and the
+    status it was cancelled from are stored. An accepted request reopens the listing."""
     with transaction() as cur:
         req = _load_request(cur, request_id)
-        allowed = actor_id in (req["seller_id"], req["dealer_user_id"]) or _user_role(cur, actor_id) == "ADMIN"
-        _require(allowed, "Only the seller, the dealer or an admin can cancel")
-        cur.execute("UPDATE requests SET status = 'CANCELLED' WHERE request_id = %s", (request_id,))
+        is_admin = _user_role(cur, actor_id) == "ADMIN"
+        _require(is_admin or actor_id in (req["seller_id"], req["dealer_user_id"]),
+                 "Only the seller, the dealer or an admin can cancel")
+        _require(is_admin or req["status"] != "PICKED_UP", "Once picked up, only an admin can cancel")
+        cur.execute("UPDATE requests SET status = 'CANCELLED', cancel_note = %s, cancelled_from = %s "
+                    "WHERE request_id = %s", (note, req["status"], request_id))
         _reopen_listing_if_held(cur, req)
-        write_audit(cur, actor_id, "REQUEST_CANCELLED", "REQUEST", request_id)
+        write_audit(cur, actor_id, "REQUEST_CANCELLED", "REQUEST", request_id, note)
 
 
 # ------------------------------------------------- pickup, weight, payment
@@ -327,15 +340,16 @@ def admin_review_weight(request_id, admin_id, decision, note):
             (w["weight_id"], admin_id, decision, note),
         )
         if decision == "CANCELLED":
-            cur.execute("UPDATE requests SET status = 'CANCELLED' WHERE request_id = %s", (request_id,))
+            cur.execute("UPDATE requests SET status = 'CANCELLED', cancel_note = %s, cancelled_from = %s "
+                        "WHERE request_id = %s", (note, req["status"], request_id))
             _reopen_listing_if_held(cur, req)
         write_audit(cur, admin_id, f"WEIGHT_REVIEW_{decision}", "REQUEST", request_id, note)
 
 
-def record_payment(request_id, recorded_by, method="CASH"):
+def record_payment(request_id, recorded_by, method="CASH", reference=None):
     """Record the payment: amount = actual weight x agreed rate (worked out here, checked
-    again by the database). Marks the request PAID and the listing COMPLETED.
-    Returns the amount (Decimal)."""
+    again by the database). method is CASH, UPI or BANK_TRANSFER; a reference is required
+    unless CASH. Marks the request PAID and the listing COMPLETED. Returns payment_id."""
     with transaction() as cur:
         req = _load_request(cur, request_id)
         _require(recorded_by == req["dealer_user_id"] or _user_role(cur, recorded_by) == "ADMIN",
@@ -345,12 +359,13 @@ def record_payment(request_id, recorded_by, method="CASH"):
         if w is None or req["agreed_price_per_kg"] is None:
             raise DatabaseRuleError("Payment refused: no recorded weight or no agreed price")
         amount = _money(Decimal(w["actual_weight_kg"]) * Decimal(req["agreed_price_per_kg"]))
-        cur.execute("INSERT INTO payments (request_id, amount, method, recorded_by) VALUES (%s, %s, %s, %s)",
-                    (request_id, amount, method, recorded_by))
+        cur.execute("INSERT INTO payments (request_id, amount, method, reference, recorded_by) "
+                    "VALUES (%s, %s, %s, %s, %s)", (request_id, amount, method, reference, recorded_by))
+        payment_id = cur.lastrowid
         cur.execute("UPDATE requests SET status = 'PAID' WHERE request_id = %s", (request_id,))
         cur.execute("UPDATE listings SET status = 'COMPLETED' WHERE listing_id = %s", (req["listing_id"],))
-        write_audit(cur, recorded_by, "PAYMENT_RECORDED", "REQUEST", request_id, str(amount))
-    return amount
+        write_audit(cur, recorded_by, "PAYMENT_RECORDED", "REQUEST", request_id, f"{amount} {method}")
+    return payment_id
 
 
 def add_rating(request_id, seller_id, stars, review_text=None):
@@ -363,3 +378,119 @@ def add_rating(request_id, seller_id, stars, review_text=None):
             (request_id, req["dealer_id"], seller_id, stars, review_text),
         )
         write_audit(cur, seller_id, "RATING_ADDED", "REQUEST", request_id, f"{stars} stars")
+
+
+# ------------------------------------------------------- chat and timeline
+def add_message(request_id, sender_id, body):
+    """Post a TEXT message in the request's chat. Only the seller or the dealer of the
+    request may post, and not after REJECTED / CANCELLED (database trigger). Returns message_id."""
+    with transaction() as cur:
+        _load_request(cur, request_id)
+        cur.execute("INSERT INTO request_messages (request_id, sender_id, kind, body) VALUES (%s, %s, 'TEXT', %s)",
+                    (request_id, sender_id, body))
+        message_id = cur.lastrowid
+        write_audit(cur, sender_id, "MESSAGE_SENT", "REQUEST", request_id)
+    return message_id
+
+
+def list_messages(request_id, user_id):
+    """Chat of a request, oldest first. Keys: message_id, sender_id, sender_name, sender_role,
+    kind, body, amount_per_kg (Decimal or None), created_at. Seller, dealer or admin only."""
+    with transaction() as cur:
+        _require_party(cur, _load_request(cur, request_id), user_id)
+        cur.execute(
+            "SELECT m.message_id, m.sender_id, u.name AS sender_name, u.role AS sender_role, m.kind, "
+            "       m.body, m.amount_per_kg, m.created_at "
+            "FROM request_messages m JOIN users u ON u.user_id = m.sender_id "
+            "WHERE m.request_id = %s ORDER BY m.created_at, m.message_id", (request_id,))
+        return cur.fetchall()
+
+
+def get_timeline(request_id, user_id):
+    """Status history of a request, read from audit_log. Keys: log_id, action, actor_id,
+    actor_name, details, created_at. Seller, dealer or admin only."""
+    with transaction() as cur:
+        _require_party(cur, _load_request(cur, request_id), user_id)
+        cur.execute(
+            "SELECT a.log_id, a.action, a.actor_id, u.name AS actor_name, a.details, a.created_at "
+            "FROM audit_log a JOIN users u ON u.user_id = a.actor_id "
+            "WHERE a.entity_type = 'REQUEST' AND a.entity_id = %s ORDER BY a.created_at, a.log_id", (request_id,))
+        return cur.fetchall()
+
+
+# ------------------------------------------------- users and dealer profiles
+def create_user(name, email, phone, password_hash, role, allow_admin=False):
+    """Register a real user. The caller must pass a password HASH (never the password).
+    role is SELLER or DEALER; ADMIN only with allow_admin=True (never from the public
+    register endpoint). The email is trimmed and compared without case. Returns user_id."""
+    email = (email or "").strip().lower()
+    if not email or not name or not password_hash:
+        raise DatabaseRuleError("name, email and password_hash are required")
+    if role not in ("SELLER", "DEALER") and not (role == "ADMIN" and allow_admin):
+        raise DatabaseRuleError("Registration role must be SELLER or DEALER")
+    with transaction() as cur:
+        cur.execute("SELECT 1 FROM users WHERE email = %s", (email,))
+        if cur.fetchone():
+            raise DatabaseRuleError("Email already registered")
+        cur.execute("INSERT INTO users (name, email, phone, password_hash, role) VALUES (%s, %s, %s, %s, %s)",
+                    (name.strip(), email, phone, password_hash, role))
+        user_id = cur.lastrowid
+        write_audit(cur, user_id, "USER_REGISTERED", "USER", user_id, role)
+    return user_id
+
+
+def get_user_by_email(email):
+    """For login. Returns {user_id, name, email, phone, password_hash, role, is_active} or None.
+    The caller checks the password hash and is_active. Never send password_hash to the browser."""
+    with transaction() as cur:
+        cur.execute("SELECT user_id, name, email, phone, password_hash, role, is_active "
+                    "FROM users WHERE email = %s", ((email or "").strip().lower(),))
+        return cur.fetchone()
+
+
+def get_user(user_id):
+    """Safe profile (no password hash): {user_id, name, email, phone, role, is_active, created_at}."""
+    with transaction() as cur:
+        cur.execute("SELECT user_id, name, email, phone, role, is_active, created_at FROM users WHERE user_id = %s",
+                    (user_id,))
+        row = cur.fetchone()
+    if row is None:
+        raise NotFoundError(f"User {user_id} not found")
+    return row
+
+
+def create_dealer_profile(user_id, business_name, latitude, longitude, service_radius_km,
+                          daily_capacity_kg, materials, available_days=None):
+    """Create the dealer profile of a DEALER user in one transaction: the dealer row, the
+    materials accepted and a price per kg for each. materials = {category_id: price_per_kg}.
+    available_days = list like ['MON','WED'] (default: all week). A new dealer is NOT verified.
+    Returns dealer_id."""
+    if not materials:
+        raise DatabaseRuleError("A dealer must accept at least one material")
+    days = list(WEEKDAYS) if available_days is None else list(available_days)
+    if not days or any(d not in WEEKDAYS for d in days):
+        raise DatabaseRuleError("available_days must be a non-empty list of MON..SUN")
+    with transaction() as cur:
+        cur.execute(
+            "INSERT INTO dealers (user_id, business_name, latitude, longitude, service_radius_km, "
+            "daily_capacity_kg, available_days) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (user_id, business_name, latitude, longitude, service_radius_km, daily_capacity_kg,
+             ",".join(sorted(set(days), key=WEEKDAYS.index))))
+        dealer_id = cur.lastrowid
+        for category_id, price in materials.items():
+            cur.execute("INSERT INTO dealer_materials (dealer_id, category_id) VALUES (%s, %s)", (dealer_id, category_id))
+            cur.execute("INSERT INTO dealer_rates (dealer_id, category_id, price_per_kg) VALUES (%s, %s, %s)",
+                        (dealer_id, category_id, _money(price)))
+        write_audit(cur, user_id, "DEALER_PROFILE_CREATED", "DEALER", dealer_id)
+    return dealer_id
+
+
+def verify_dealer(dealer_id, admin_id):
+    """Admin verifies a dealer (needed for e-waste). A non-admin is refused by the database."""
+    with transaction() as cur:
+        cur.execute("SELECT 1 FROM dealers WHERE dealer_id = %s", (dealer_id,))
+        if cur.fetchone() is None:
+            raise NotFoundError(f"Dealer {dealer_id} not found")
+        cur.execute("UPDATE dealers SET is_verified = TRUE, verified_by = %s, verified_at = NOW() "
+                    "WHERE dealer_id = %s", (admin_id, dealer_id))
+        write_audit(cur, admin_id, "DEALER_VERIFIED", "DEALER", dealer_id)

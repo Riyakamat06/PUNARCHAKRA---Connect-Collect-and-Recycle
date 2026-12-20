@@ -45,6 +45,16 @@ class InvalidCategory(DomainError):
     code = "INVALID_CATEGORY"
 
 
+class InvalidPayment(DomainError):
+    """The payment method is not allowed, or a reference number is missing."""
+    code = "INVALID_PAYMENT"
+
+
+class InvalidMessage(DomainError):
+    """A chat message is empty or too long."""
+    code = "INVALID_MESSAGE"
+
+
 class InvalidLocation(DomainError):
     """The map pin is outside the valid latitude/longitude range."""
     code = "INVALID_LOCATION"
