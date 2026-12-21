@@ -7,6 +7,7 @@ import Loading from "../components/Loading";
 import ErrorMessage from "../components/ErrorMessage";
 import { rid, stat, label, rupee, cap, fmtDate } from "../utils";
 
+const PAGE = 10;
 const STEPS = [
   ["REQUESTED", "Requested"],
   ["ACCEPTED", "Accepted"],
@@ -14,6 +15,7 @@ const STEPS = [
   ["PAID", "Paid"],
 ];
 const FILTERS = ["ALL", "REQUESTED", "COUNTER_OFFER", "ACCEPTED", "PICKED_UP", "PAID", "REJECTED", "CANCELLED"];
+const dayOf = (r) => String(r.created_at || r.preferred_date || "").slice(0, 10);
 
 function Stepper({ status }) {
   const ended = status === "REJECTED" || status === "CANCELLED";
@@ -68,7 +70,10 @@ export default function Orders() {
   const isDealer = user.role === "DEALER";
   const [items, setItems] = useState(null);
   const [err, setErr] = useState("");
-  const [filter, setFilter] = useState("ALL");
+  const [status, setStatus] = useState("ALL");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [page, setPage] = useState(1);
 
   const load = useCallback(() => {
     (isDealer ? dealerInbox() : myRequests()).then(setItems).catch((e) => setErr(e.message));
@@ -76,22 +81,80 @@ export default function Orders() {
 
   useEffect(load, [load]);
 
-  const shown = (items || []).filter((r) => filter === "ALL" || stat(r) === filter);
+  // FC-09: status + date range
+  const filtered = (items || []).filter((r) => {
+    const day = dayOf(r);
+    return (status === "ALL" || stat(r) === status) && (!from || day >= from) && (!to || day <= to);
+  });
+  const pages = Math.max(1, Math.ceil(filtered.length / PAGE));
+  const shown = filtered.slice((page - 1) * PAGE, page * PAGE);
+  const filtering = status !== "ALL" || from || to;
+  const clear = () => {
+    setStatus("ALL");
+    setFrom("");
+    setTo("");
+    setPage(1);
+  };
 
   return (
     <>
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <h2>Orders &amp; status tracking</h2>
-        <select style={{ maxWidth: 200 }} value={filter} onChange={(e) => setFilter(e.target.value)}>
-          {FILTERS.map((x) => (
-            <option key={x} value={x}>{x === "ALL" ? "All statuses" : label(x)}</option>
-          ))}
-        </select>
+      <h2>Pickup history &amp; tracking</h2>
+
+      <div className="card">
+        <div className="grid">
+          <div>
+            <label>Status</label>
+            <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+              {FILTERS.map((x) => (
+                <option key={x} value={x}>{x === "ALL" ? "All statuses" : label(x)}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label>From date</label>
+            <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} />
+          </div>
+          <div>
+            <label>To date</label>
+            <input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} />
+          </div>
+        </div>
+        {filtering && (
+          <div style={{ marginTop: 10 }}>
+            <button className="secondary" onClick={clear}>Clear filters</button>
+          </div>
+        )}
       </div>
+
       <ErrorMessage msg={err} />
       {!items && !err && <Loading />}
-      {items && shown.length === 0 && <p className="muted">No orders to show.</p>}
+      {/* EM-06 */}
+      {items && items.length === 0 && (
+        <div className="card">
+          <h3>No pickups yet</h3>
+          <p className="muted">Your pickups will appear here once a request is sent.</p>
+        </div>
+      )}
+      {items && items.length > 0 && filtered.length === 0 && (
+        <div className="card">
+          <h3>No pickups match these filters</h3>
+          <button onClick={clear}>Clear filters</button>
+        </div>
+      )}
+      {filtered.length > 0 && (
+        <p className="muted">
+          Showing {shown.length} of {filtered.length} pickup(s).
+        </p>
+      )}
       {shown.map((r) => <OrderCard key={rid(r)} r={r} isDealer={isDealer} />)}
+
+      {pages > 1 && (
+        <div className="row" style={{ justifyContent: "center" }}>
+          <button className="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
+          <span className="muted">Page {page} of {pages}</span>
+          <button className="secondary" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</button>
+        </div>
+      )}
     </>
   );
 }
