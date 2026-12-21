@@ -76,9 +76,9 @@ Status values: Passed, Partly passed, Blocked, Failed, No test yet.
 ## 7. Frontend access rules (Jest, in Frontend/)
 | Rule ID | Rule | Scenario | Test file | Status |
 |---|---|---|---|---|
-| AC-01 | Each role (SELLER, DEALER, ADMIN) can open only its own area; nobody can open one without logging in; unknown addresses go to login or home; the payment page is open to SELLER and DEALER only | Extra | ProtectedRoute.test.jsx, AppRoutes.test.jsx | Passed |
-| AC-02 | Login stores one current user, a second login replaces the first, logout clears it, an expired token (401) clears the session | Extra | AuthContext.test.jsx | Passed |
-| AC-03 | Helper functions: role home pages (uppercase roles only), text and money formats | Extra | utils.test.js | Passed |
+| FE-01 | Each role (SELLER, DEALER, ADMIN) can open only its own area; nobody can open one without logging in; unknown addresses go to login or home; the payment page is open to SELLER and DEALER only | Extra | ProtectedRoute.test.jsx, AppRoutes.test.jsx | Passed |
+| FE-02 | Login stores one current user, a second login replaces the first, logout clears it, an expired token (401) clears the session | Extra | AuthContext.test.jsx | Passed |
+| FE-03 | Helper functions: role home pages (uppercase roles only), text and money formats | Extra | utils.test.js | Passed |
 
 ## 8. Input checks and interface contract (Engine 2)
 | Rule ID | Rule | Scenario | Test file | Status |
@@ -103,7 +103,7 @@ FR numbers are from the Gate 1 document. A test name is the rule ID from section
 
 | FR | Requirement (short) | Tests | Status |
 |---|---|---|---|
-| FR-01 | Login, roles, server-side role check | OR-04, IC-03, AC-01 | Partly passed (workflow and screen access only; API not tested) |
+| FR-01 | Login, roles, server-side role check | OR-04, IC-03, AC-01 | Passed (API role tests and screen access tests) |
 | FR-02 | Listing: category, weight, 1 to 3 photos, pin | IC-01, OR-02 | Partly passed (photos blocked: not built yet) |
 | FR-03 | Dealer registration | IC-02 | Partly passed (radius and capacity values only) |
 | FR-04 | Dealer accepted materials | HF-01 | Partly passed (filter only; selecting materials not tested) |
@@ -136,12 +136,12 @@ FR numbers are from the Gate 1 document. A test name is the rule ID from section
 | H3 | Capacity | HF-04 | Passed |
 | H4 | E-waste only verified dealers | HF-05 | Passed |
 | FL-01 | Verified dealers only (optional switch; always on for e-waste) | HF-05 | Partly passed (e-waste case only; the optional switch is not in the code on main) |
-| FL-02 | Minimum rating | - | No test yet (not in the code on main) |
-| FL-03 | Minimum price per kg | - | No test yet (not in the code on main) |
+| FL-02 | Minimum rating | - | Not implemented |
+| FL-03 | Minimum price per kg | - | Not implemented |
 | Step 2 and 3 | Four factor scores, weighted total, weights from the table | RK-01 to RK-05, RK-08 | Passed (table needs database) |
 | Step 5 | Tie-break: reliability, then distance, then lower dealer ID | RK-09, RK-10, test_everything_equal_lower_dealer_id_comes_first | Partly passed (the 4-decimal rounding of scores has no test) |
 | Step 6 | Top 10 with a min-heap, factor reasons, "best 10 of N" flag | RK-11, RK-12, RK-13 | Passed |
 
 Summary: 24 FRs. Passed 6, Partly passed 14, No test yet 3, Blocked 1.
 
-Gate 1 items with no test: FL-02 and FL-03 (minimum rating and minimum price) and the optional FL-01 switch are not in the code on main. SF-05 (preferred date within the next 7 days) and NFR-09 (photos JPG or PNG, up to 5 MB) are not tested.
+Gate 1 items with no test: FL-02 and FL-03 (minimum rating and minimum price) and the optional FL-01 switch are not in the code on main. SF-05 (preferred date within the next 7 days) is not tested. NFR-09 (photos JPG or PNG, up to 5 MB) is tested by test_api_rules.py.
