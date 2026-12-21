@@ -22,6 +22,19 @@ import { useAuth } from "../context/AuthContext";
 
 // Fake login state: AuthProvider just shows its children; useAuth is a Jest fake.
 const mockUseAuth = jest.fn();
+// Jest cannot read import.meta in api.js, so use fake functions instead (no real server calls).
+jest.mock("../services/api", () => ({
+  getToken: jest.fn(),
+  setToken: jest.fn(),
+  clearSession: jest.fn(),
+  fileUrl: jest.fn(() => ""),
+  list: jest.fn(() => []),
+  api: jest.fn(() => Promise.resolve([])),
+  get: jest.fn(() => Promise.resolve([])),
+  post: jest.fn(() => Promise.resolve({})),
+  put: jest.fn(() => Promise.resolve({})),
+  upload: jest.fn(() => Promise.resolve({})),
+}));
 // Replace the AuthContext file with the fakes.
 jest.mock("../context/AuthContext", () => ({
   // The provider adds nothing; it returns the screens inside it.
