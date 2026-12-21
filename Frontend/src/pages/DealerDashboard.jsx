@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { dealerInbox } from "../services/requestService";
 import { useAuth } from "../context/AuthContext";
 import RequestCard from "../components/RequestCard";
+import SellersNearYou from "../components/SellersNearYou";
 import Loading from "../components/Loading";
 import ErrorMessage from "../components/ErrorMessage";
 import { rid } from "../utils";
@@ -30,6 +31,7 @@ export default function DealerDashboard() {
       {!items && !err && <Loading />}
       {items && items.length === 0 && <p className="muted">No requests yet.</p>}
       {items && items.map((r) => <RequestCard key={rid(r)} r={r} role="DEALER" onChanged={load} />)}
+      <SellersNearYou />
     </>
   );
 }
