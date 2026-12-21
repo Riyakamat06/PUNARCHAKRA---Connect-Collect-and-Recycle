@@ -1,4 +1,4 @@
-\# Defect Log – Engine 4 (Testing)
+# Defect Log – Engine 4 (Testing)
 
 
 
@@ -10,49 +10,49 @@ Engine 4 never edits another engine's files.
 
 
 
-\## How to fill an entry
+## How to fill an entry
 
-\- ID: DEF-001, DEF-002, and so on.
+- ID: DEF-001, DEF-002, and so on.
 
-\- Found by: the test name and scenario ID.
+- Found by: the test name and scenario ID.
 
-\- Engine owner: Engine 1 (Ananya), Engine 2 (Riya) or Engine 3 (Tanushree).
+- Engine owner: Engine 1 (Ananya), Engine 2 (Riya) or Engine 3 (Tanushree).
 
-\- Steps to repeat: the exact input and the command used.
+- Steps to repeat: the exact input and the command used.
 
-\- Expected result: what the rule says should happen.
+- Expected result: what the rule says should happen.
 
-\- Actual result: what really happened.
+- Actual result: what really happened.
 
-\- Root cause: filled in after the owner explains the fix.
+- Root cause: filled in after the owner explains the fix.
 
-\- Status: Open, Fixed, Retested or Closed.
-
-
-
-\## Severity
-
-\- High: wrong ranking, wrong payment, or two accepted requests for one listing.
-
-\- Medium: wrong status, wrong filter, or a rule not enforced.
-
-\- Low: wrong message, spelling, or layout.
+- Status: Open, Fixed, Retested or Closed.
 
 
 
-\## Test results so far
+## Severity
 
-\- Run date: 21 December 2026, on the Engine 4 laptop with WAMP MySQL 9.1.0.
+- High: wrong ranking, wrong payment, or two accepted requests for one listing.
 
-\- Backend (pytest, branch engine4-api-tests, based on main d160eb0): 317 passed, 0 failed. This includes 30 API tests (test_end_to_end.py and test_api_rules.py).
+- Medium: wrong status, wrong filter, or a rule not enforced.
 
-\- Frontend (Jest, Frontend/ folder): 71 passed, 0 failed.
-
-\- Not run yet: concurrency test, database timing, manual tests, tests of the page contents in Frontend/ (the Jest tests check only role access, login state and helpers; the pages are replaced by fake text). No screen is claimed to be tested end to end.
+- Low: wrong message, spelling, or layout.
 
 
 
-\## Defects
+## Test results so far
+
+- Run date: 21 December 2026, on the Engine 4 laptop with WAMP MySQL 9.1.0.
+
+- Backend (pytest, branch engine4-api-tests, based on main d160eb0): 317 passed, 0 failed. This includes 30 API tests (test_end_to_end.py and test_api_rules.py).
+
+- Frontend (Jest, Frontend/ folder): 71 passed, 0 failed.
+
+- Not run yet: concurrency test, database timing, manual tests, tests of the page contents in Frontend/ (the Jest tests check only role access, login state and helpers; the pages are replaced by fake text). No screen is claimed to be tested end to end.
+
+
+
+## Defects
 
 | ID | Found by | Engine owner | Severity | Steps to repeat | Expected | Actual | Root cause | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -62,9 +62,9 @@ Engine 4 never edits another engine's files.
 
 
 
-\## Decisions
+## Decisions
 
-\- BR-22 (few dealers warning), decided by Riya in writing, 18 December 2026:
+- BR-22 (few dealers warning), decided by Riya in writing, 18 December 2026:
 
 &#x20; - 0 eligible dealers: only the no dealer found flag, no warning.
 
@@ -74,21 +74,21 @@ Engine 4 never edits another engine's files.
 
 &#x20; - Tests Z-01 to Z-04 in test_zero_dealers.py all pass (merged in PR #4).
 
-\- Known limit (not a defect), Riya, 20 December 2026: the duplicate check rounds weights to the nearest 5 kg, and halves go to the even number. 7.5 kg and 12.5 kg both become 10 kg. Not changed; accepted for now.
+- Known limit (not a defect), Riya, 20 December 2026: the duplicate check rounds weights to the nearest 5 kg, and halves go to the even number. 7.5 kg and 12.5 kg both become 10 kg. Not changed; accepted for now.
 
-\- A dealer with 3 or more finished pickups and no rating gets 50 for the rating half. This stays provisional until the dealer interviews (Riya, 20 December 2026).
+- A dealer with 3 or more finished pickups and no rating gets 50 for the rating half. This stays provisional until the dealer interviews (Riya, 20 December 2026).
 
 
 
-\## Summary
+## Summary
 
-\- Total defects: 3
+- Total defects: 3
 
-\- Open: 0
+- Open: 0
 
-\- Fixed: 0
+- Fixed: 0
 
-\- Retested: 3
+- Retested: 3
 
-\- Closed: 0
+- Closed: 0
 
