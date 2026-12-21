@@ -7,6 +7,7 @@ routes_dealer.py  -  the dealer's own profile, rates and incoming requests.
     PUT  /dealer/profile      create or replace the profile (same body as POST)
     PUT  /dealer/rates        set the rate per kg for a category (also marks it as accepted)
     GET  /dealer/requests     the dealer's incoming requests (optional ?status=REQUESTED)
+    GET  /dealer/opportunities  open listings from sellers that fit this dealer (nearest first)
 """
 
 from typing import Optional
@@ -138,3 +139,12 @@ def incoming_requests(status: Optional[str] = None, user: dict = Depends(only_de
         dealer = _own_dealer(conn, user)
         return {"success": True,
                 "requests": clean_all(repo.list_dealer_requests(conn, dealer["dealer_id"], status))}
+
+
+@router.get("/dealer/opportunities")
+def dealer_opportunities(user=Depends(only_dealer)):
+    """Sellers' open listings this dealer could serve (material, distance, capacity all fit)."""
+    with request_connection() as conn:
+        dealer = _own_dealer(conn, user)
+        rows = repo.dealer_opportunities(conn, dealer)
+    return {"success": True, "listings": clean_all(rows), "count": len(rows)}

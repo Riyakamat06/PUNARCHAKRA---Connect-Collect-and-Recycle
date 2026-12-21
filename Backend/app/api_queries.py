@@ -19,6 +19,8 @@ Names the database uses vs the names the API shows
     weights      0 to 1 (0.40)                 -> 0 to 100 (40)
     dealer days  SET('MON',...)                -> list of numbers 0 = Monday ... 6 = Sunday
 """
+import math
+import os
 from decimal import Decimal
 
 from sqlalchemy import bindparam, text
@@ -206,6 +208,28 @@ def dealer_stats(conn, dealer_id):
     return finished, completion, rating
 
 
+# --- DEMO MODE ---------------------------------------------------------------
+# The synthetic demo dealers and sellers (names end with "(demo)", e-mails end with @demo.in) live
+# around Hubballi. With DEMO_VISIBLE=1 (the default) they are shown "around" whoever is looking, at
+# the same distances and bearings from that person as they have from Hubballi, so every new
+# account sees them. All the normal rules (ranking, radius, capacity, verification) still apply.
+# Set DEMO_VISIBLE=0 for real use: then only real positions count.
+DEMO_CENTRE = (15.3647, 75.1240)
+_KM_LAT = 111.195
+
+
+def demo_visible():
+    return os.getenv("DEMO_VISIBLE", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def move_to(lat, lon, around_lat, around_lon):
+    """Move a point that sits near Hubballi so it sits at the same offset around (around_lat, around_lon)."""
+    d_north = (lat - DEMO_CENTRE[0]) * _KM_LAT
+    d_east = (lon - DEMO_CENTRE[1]) * _KM_LAT * math.cos(math.radians(DEMO_CENTRE[0]))
+    return (around_lat + d_north / _KM_LAT,
+            around_lon + d_east / (_KM_LAT * math.cos(math.radians(around_lat))))
+
+
 def search_dealers(category_name, category_id, lat, lon, search_km):
     """Candidate dealers for the ranking, as Engine 2 Dealer objects.
 
@@ -214,8 +238,17 @@ def search_dealers(category_name, category_id, lat, lon, search_km):
     verification filters are Engine 2's job, so there is one copy of them.
     completion % = paid pickups / accepted requests (assumption to confirm with Ananya).
     """
+    rows = list(core.fetch_candidates(category_id, lat, lon, search_km))
+    if demo_visible():
+        have = {r["dealer_id"] for r in rows}
+        for row in core.fetch_candidates(category_id, DEMO_CENTRE[0], DEMO_CENTRE[1], 60):
+            if row["dealer_id"] in have or not str(row["business_name"]).endswith("(demo)"):
+                continue
+            row = dict(row)
+            row["latitude"], row["longitude"] = move_to(row["latitude"], row["longitude"], lat, lon)
+            rows.append(row)
     dealers = []
-    for row in core.fetch_candidates(category_id, lat, lon, search_km):
+    for row in rows:
         accepted = row["accepted_requests"]
         dealers.append(Dealer(
             dealer_id=row["dealer_id"], lat=row["latitude"], lon=row["longitude"],
@@ -406,3 +439,45 @@ def summary(conn, user_id, role):
                                   (SELECT COUNT(*) FROM requests) AS requests""")
     return {"role": role, "pending_reviews": len(pending), "users_total": int(counts["users"]),
             "dealers_total": int(counts["dealers"]), "requests_total": int(counts["requests"])}
+
+
+# ---------------------------------------------------------------------------
+# Dealer view: open listings from sellers that fit this dealer
+# ---------------------------------------------------------------------------
+
+def dealer_opportunities(conn, dealer, limit=50):
+    """Open listings the dealer could serve: material accepted, inside BOTH the dealer's service
+    radius and the seller's search distance, weight within capacity, not yet requested from this
+    dealer. E-waste only for verified dealers. Nearest first."""
+    from .services.geo import haversine_km
+    rows = _all(conn, """
+        SELECT l.listing_id, l.est_weight_kg AS listing_weight_kg, l.latitude, l.longitude,
+               LOWER(c.name) AS category, c.requires_verified_dealer AS verified_only, u.name AS seller_name, u.email AS seller_email,
+               COALESCE(x.search_km, 10) AS search_km, x.preferred_date, x.description,
+               r.price_per_kg AS your_rate
+          FROM listings l
+          JOIN categories c ON c.category_id = l.category_id
+          JOIN dealer_materials dm ON dm.category_id = l.category_id AND dm.dealer_id = :d
+          JOIN users u ON u.user_id = l.seller_id
+          LEFT JOIN listing_extras x ON x.listing_id = l.listing_id
+          LEFT JOIN dealer_rates r ON r.dealer_id = :d AND r.category_id = l.category_id
+         WHERE l.status = 'OPEN'
+           AND NOT EXISTS (SELECT 1 FROM requests q WHERE q.listing_id = l.listing_id AND q.dealer_id = :d)
+         ORDER BY l.created_at DESC LIMIT 500""", d=dealer["dealer_id"])
+    out = []
+    for row in rows:
+        if row["verified_only"] and not dealer["is_verified"]:
+            continue
+        lat, lon = float(row["latitude"]), float(row["longitude"])
+        if demo_visible() and str(row.pop("seller_email", "")).endswith("@demo.in"):
+            lat, lon = move_to(lat, lon, float(dealer["latitude"]), float(dealer["longitude"]))
+            row["latitude"], row["longitude"] = round(lat, 6), round(lon, 6)
+        row.pop("seller_email", None)
+        km = haversine_km(float(dealer["latitude"]), float(dealer["longitude"]), lat, lon)
+        if (km > float(dealer["service_radius_km"]) or km > float(row["search_km"])
+                or float(row["listing_weight_kg"]) > float(dealer["capacity_kg"])):
+            continue
+        row["distance_km"] = round(km, 3)
+        out.append(row)
+    out.sort(key=lambda r: (r["distance_km"], r["listing_id"]))
+    return out[:limit]
