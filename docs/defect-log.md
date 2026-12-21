@@ -44,7 +44,7 @@ Engine 4 never edits another engine's files.
 
 \- Run date: 21 December 2026, on the Engine 4 laptop with WAMP MySQL 9.1.0.
 
-\- Backend (pytest, branch engine4-api-tests, based on main d160eb0): 317 passed, 0 failed. This includes 30 API tests (test\_end\_to\_end.py and test\_api\_rules.py).
+\- Backend (pytest, branch engine4-api-tests, based on main d160eb0): 317 passed, 0 failed. This includes 30 API tests (test_end_to_end.py and test_api_rules.py).
 
 \- Frontend (Jest, Frontend/ folder): 71 passed, 0 failed.
 
@@ -55,14 +55,10 @@ Engine 4 never edits another engine's files.
 \## Defects
 
 | ID | Found by | Engine owner | Severity | Steps to repeat | Expected | Actual | Root cause | Status |
-
 |---|---|---|---|---|---|---|---|---|
-
-| DEF-001 | Engine 4 testing of the hard filter on distance (scenario H-06, values exactly on the limit) | Engine 2 (Riya) | Medium | Seller (15.3647, 75.1240), dealer (15.454632182141447, 75.1240), search distance 10 km. The raw distance is 10.0000024 km. | The dealer is kept, because a value exactly on the limit is allowed. | The distance was measured as slightly above 10 km (first seen as 10.0000000001), so the dealer was wrongly removed. | Floating-point error in the distance calculation. | Retested. Fixed by rounding the distance to 3 decimals. test\_def001\_dealer\_at\_10\_km\_by\_rounding\_is\_accepted\_at\_10\_km\_search passes on main. |
-
-| DEF-002 | test\_after\_pickup\_the\_administrator\_can\_cancel (API, FR-16) | Engine 2 (Riya) | Medium | Register a seller, a dealer and an administrator. Accept and pick up a request. Call POST /requests/{id}/cancel as the administrator with a note. | The administrator can cancel after Picked Up (only the administrator can). | 403 ROLE\_NOT\_ALLOWED: "This action is for: SELLER, DEALER". | The cancel call did not allow the administrator. | Retested. Fixed by Riya (API merge d67e368). The test passes on 21 December 2026. |
-
-| DEF-003 | test\_a\_3\_mb\_png\_is\_accepted\_because\_the\_limit\_is\_5\_mb (API, NFR-09) | Engine 2 (Riya) | Medium | Register a seller. Call POST /uploads with a 3 MB PNG. | The photo is accepted (limit is 5 MB). | 400 INVALID\_PHOTOS: "A photo must be at most 2 MB." | The code limit was 2 MB. | Retested. Fixed by Riya (API merge d67e368). The test passes on 21 December 2026. |
+| DEF-001 | Engine 4 testing of the hard filter on distance (scenario H-06, values exactly on the limit) | Engine 2 (Riya) | Medium | Seller (15.3647, 75.1240), dealer (15.454632182141447, 75.1240), search distance 10 km. The raw distance is 10.0000024 km. | The dealer is kept, because a value exactly on the limit is allowed. | The distance was measured as slightly above 10 km (first seen as 10.0000000001), so the dealer was wrongly removed. | Floating-point error in the distance calculation. | Retested. Fixed by rounding the distance to 3 decimals. test_def001_dealer_at_10_km_by_rounding_is_accepted_at_10_km_search passes on main. |
+| DEF-002 | test_after_pickup_the_administrator_can_cancel (API, FR-16) | Engine 2 (Riya) | Medium | Register a seller, a dealer and an administrator. Accept and pick up a request. Call POST /requests/{id}/cancel as the administrator with a note. | The administrator can cancel after Picked Up (only the administrator can). | 403 ROLE_NOT_ALLOWED: "This action is for: SELLER, DEALER". | The cancel call did not allow the administrator. | Retested. Fixed by Riya (API merge d67e368). The test passes on 21 December 2026. |
+| DEF-003 | test_a_3_mb_png_is_accepted_because_the_limit_is_5_mb (API, NFR-09) | Engine 2 (Riya) | Medium | Register a seller. Call POST /uploads with a 3 MB PNG. | The photo is accepted (limit is 5 MB). | 400 INVALID_PHOTOS: "A photo must be at most 2 MB." | The code limit was 2 MB. | Retested. Fixed by Riya (API merge d67e368). The test passes on 21 December 2026. |
 
 
 
@@ -72,11 +68,11 @@ Engine 4 never edits another engine's files.
 
 &#x20; - 0 eligible dealers: only the no dealer found flag, no warning.
 
-&#x20; - 1 or 2 eligible dealers: FEW\_DEALERS warning.
+&#x20; - 1 or 2 eligible dealers: FEW_DEALERS warning.
 
 &#x20; - 3 or more: no warning.
 
-&#x20; - Tests Z-01 to Z-04 in test\_zero\_dealers.py all pass (merged in PR #4).
+&#x20; - Tests Z-01 to Z-04 in test_zero_dealers.py all pass (merged in PR #4).
 
 \- Known limit (not a defect), Riya, 20 December 2026: the duplicate check rounds weights to the nearest 5 kg, and halves go to the even number. 7.5 kg and 12.5 kg both become 10 kg. Not changed; accepted for now.
 
