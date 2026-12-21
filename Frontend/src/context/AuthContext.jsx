@@ -42,12 +42,22 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener("auth-expired", clear);
   }, []);
 
-  async function login(email, password) {
-    await auth.login(email, password);
-    const res = await auth.getCurrentUser();
-    setUser(res.user);
-    setDealer(res.dealer || null);
-    return res.user;
+  async function login(email, password, expectedRole) {
+    const u = await auth.login(email, password); // user from the login response
+    if (expectedRole && u.role !== expectedRole) {
+      auth.logout(); // wrong user type selected on the login page
+      const nice = (r) => r.charAt(0) + r.slice(1).toLowerCase();
+      throw new Error(`This is a ${nice(u.role)} account. Select "${nice(u.role)}" to log in.`);
+    }
+    setUser(u);
+    try {
+      const res = await auth.getCurrentUser(); // adds dealer profile info
+      setUser(res.user);
+      setDealer(res.dealer || null);
+    } catch {
+      /* keep the user from the login response */
+    }
+    return u;
   }
 
   const logout = () => {

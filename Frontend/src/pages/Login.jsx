@@ -4,15 +4,16 @@ import { useAuth } from "../context/AuthContext";
 import ErrorMessage from "../components/ErrorMessage";
 import { ROLE_HOME } from "../utils";
 
-const FEATURES = [
-  ["📍", "Smart dealer matching", "Ranked by price, distance, availability and reliability."],
-  ["🤝", "Negotiate in one place", "Counter-offers and chat on every pickup request."],
-  ["✅", "Transparent pickups", "Live status timeline, weight checks and recorded payments."],
+const TYPES = [
+  ["SELLER", "Seller"],
+  ["DEALER", "Dealer"],
+  ["ADMIN", "Admin"],
 ];
 
 export default function Login() {
   const { user, login } = useAuth();
   const navigate = useNavigate();
+  const [role, setRole] = useState("SELLER");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [err, setErr] = useState("");
@@ -26,7 +27,7 @@ export default function Login() {
     if (!email.trim() || !password) return setErr("Enter your email and password.");
     setBusy(true);
     try {
-      const u = await login(email.trim(), password);
+      const u = await login(email.trim(), password, role);
       navigate(ROLE_HOME[u.role] || "/", { replace: true });
     } catch (e2) {
       setErr(e2.message);
@@ -37,34 +38,43 @@ export default function Login() {
 
   return (
     <div className="auth">
-      <section className="auth-hero">
-        <div className="auth-hero-in">
-          <span className="pill">♻ Circular economy, simplified</span>
-          <h1>Turn your scrap into value.</h1>
-          <p className="lead">
-            PickWise connects scrap sellers with trusted dealers and coordinates the pickup from first offer to final payment.
-          </p>
-          <ul className="features">
-            {FEATURES.map(([icon, title, text]) => (
-              <li key={title}>
-                <span className="ficon" aria-hidden="true">{icon}</span>
-                <div><strong>{title}</strong><span>{text}</span></div>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </section>
+      <aside className="auth-hero">
+        <h1>PickWise</h1>
+        <p>Connect and collect. Sell your scrap to the right dealer at a fair price.</p>
+        <ul>
+          <li><span>✓</span> Dealers ranked by price, distance and trust</li>
+          <li><span>✓</span> Negotiate with counter-offers in chat</li>
+          <li><span>✓</span> Verified weights and recorded payments</li>
+        </ul>
+      </aside>
 
-      <form className="authcard" onSubmit={submit}>
+      <form className="auth-form" onSubmit={submit}>
         <h2>Welcome back</h2>
-        <p className="muted">Log in to continue to PickWise.</p>
+        <p className="muted">Choose your account type and sign in.</p>
         <ErrorMessage msg={err} />
+
+        <div className="seg">
+          {TYPES.map(([value, text]) => (
+            <button
+              type="button"
+              key={value}
+              className={role === value ? "active" : ""}
+              onClick={() => setRole(value)}
+            >
+              {text}
+            </button>
+          ))}
+        </div>
+
         <label>Email</label>
-        <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
         <label>Password</label>
-        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
-        <button disabled={busy}>{busy ? "Logging in..." : "Login"}</button>
-        <p className="muted">
+        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
+
+        <button className="full" disabled={busy}>
+          {busy ? "Signing in..." : `Sign in as ${TYPES.find((t) => t[0] === role)[1]}`}
+        </button>
+        <p className="muted" style={{ textAlign: "center" }}>
           New here? <Link to="/register">Create an account</Link>
         </p>
       </form>

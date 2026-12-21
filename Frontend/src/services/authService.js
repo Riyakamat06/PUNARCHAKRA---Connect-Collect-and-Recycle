@@ -17,3 +17,5 @@ export async function getCurrentUser() {
 }
 
 export const logout = () => clearSession();
+
+export const mySummary = () => get("/me/summary");

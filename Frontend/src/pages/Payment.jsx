@@ -4,7 +4,7 @@ import { getRequest, pay } from "../services/requestService";
 import { useAuth } from "../context/AuthContext";
 import Loading from "../components/Loading";
 import ErrorMessage from "../components/ErrorMessage";
-import { cap, rupee } from "../utils";
+import { cap, rupee, stat } from "../utils";
 
 export default function Payment() {
   const { id } = useParams();
@@ -25,16 +25,34 @@ export default function Payment() {
   if (done)
     return (
       <div className="card" style={{ maxWidth: 480, margin: "30px auto" }}>
-        <div className="success">Payment recorded successfully.</div>
+        <div className="success">Payment saved. Thank you!</div>
         <Link className="btn" to={back}>Back to requests</Link>
       </div>
     );
   if (!r) return err ? <ErrorMessage msg={err} /> : <Loading />;
 
+  const s = stat(r);
   const wr = r.weight_record || null;
   const kg = wr?.actual_kg ?? r.actual_kg ?? wr?.estimated_kg ?? r.listing_weight_kg;
   const rate = r.agreed_rate ?? r.counter_rate ?? r.offered_rate;
   const total = Number(kg) * Number(rate);
+
+  // Payment opens only after the offer is accepted AND the pickup is done.
+  if (s !== "PICKED_UP")
+    return (
+      <div className="card" style={{ maxWidth: 480, margin: "30px auto" }}>
+        <h2>Payment</h2>
+        {s === "PAID" ? (
+          <div className="success">This request is already paid.</div>
+        ) : (
+          <div className="warn">
+            Payment opens after the offer is accepted and the dealer has completed the pickup. Current status:{" "}
+            <strong>{s.replace(/_/g, " ").toLowerCase()}</strong>.
+          </div>
+        )}
+        <Link className="btn" to={back}>Back to requests</Link>
+      </div>
+    );
 
   async function submit(e) {
     e.preventDefault();
@@ -71,7 +89,7 @@ export default function Payment() {
       <input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Transaction / UTR number" />
 
       <div style={{ marginTop: 14 }}>
-        <button disabled={busy}>{busy ? "Submitting..." : "Record payment"}</button>
+        <button disabled={busy}>{busy ? "Saving..." : "Save payment"}</button>
       </div>
       <p className="muted">Payments are only recorded here; no money moves through PickWise.</p>
     </form>

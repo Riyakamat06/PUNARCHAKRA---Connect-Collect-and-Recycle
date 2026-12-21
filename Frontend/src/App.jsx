@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import Navbar from "./components/Navbar";
 import ProtectedRoute from "./components/ProtectedRoute";
@@ -15,12 +15,8 @@ import Payment from "./pages/Payment";
 import DealerDashboard from "./pages/DealerDashboard";
 import DealerProfile from "./pages/DealerProfile";
 import AdminDashboard from "./pages/AdminDashboard";
-
-const HERO = {
-  SELLER: ["Seller workspace", "List your scrap, compare ranked dealers and track every pickup."],
-  DEALER: ["Dealer workspace", "Manage your profile and rates, and respond to pickup requests."],
-  ADMIN: ["Admin console", "Review weight disputes and keep every pickup fair."],
-};
+import Orders from "./pages/Orders";
+import Profile from "./pages/Profile";
 
 function Home() {
   const { user, loading } = useAuth();
@@ -32,54 +28,34 @@ function Home() {
 
 const Guard = ({ roles, children }) => <ProtectedRoute roles={roles}>{children}</ProtectedRoute>;
 
-function Shell() {
-  const { user, loading } = useAuth();
-  const { pathname } = useLocation();
-  const onAuthPage = pathname === "/login" || pathname === "/register";
-  const showHero = !!user && !loading && !onAuthPage && HERO[user.role];
-  const first = user?.name ? user.name.split(" ")[0] : "";
-
-  return (
-    <>
-      <Navbar />
-      {showHero && (
-        <section className="hero">
-          <div className="hero-in">
-            <p className="eyebrow">{HERO[user.role][0]}</p>
-            <h1>Welcome back, {first}</h1>
-            <p>{HERO[user.role][1]}</p>
-          </div>
-        </section>
-      )}
-      <main className={`container${showHero ? " has-hero" : ""}`}>
-        <Routes>
-          <Route path="/" element={<Home />} />
-          <Route path="/login" element={<Login />} />
-          <Route path="/register" element={<Register />} />
-
-          <Route path="/seller" element={<Guard roles={["SELLER"]}><SellerDashboard /></Guard>} />
-          <Route path="/seller/new" element={<Guard roles={["SELLER"]}><CreateListing /></Guard>} />
-          <Route path="/seller/listings/:id/dealers" element={<Guard roles={["SELLER"]}><DealerResults /></Guard>} />
-          <Route path="/seller/requests" element={<Guard roles={["SELLER"]}><MyRequests /></Guard>} />
-          <Route path="/requests/:id/payment" element={<Guard roles={["SELLER", "DEALER"]}><Payment /></Guard>} />
-
-          <Route path="/dealer" element={<Guard roles={["DEALER"]}><DealerDashboard /></Guard>} />
-          <Route path="/dealer/profile" element={<Guard roles={["DEALER"]}><DealerProfile /></Guard>} />
-
-          <Route path="/admin" element={<Guard roles={["ADMIN"]}><AdminDashboard /></Guard>} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </main>
-      <footer className="footer">© PickWise – Connect and collect</footer>
-    </>
-  );
-}
-
 export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <Shell />
+        <Navbar />
+        <main className="container">
+          <Routes>
+            <Route path="/" element={<Home />} />
+            <Route path="/login" element={<Login />} />
+            <Route path="/register" element={<Register />} />
+
+            <Route path="/seller" element={<Guard roles={["SELLER"]}><SellerDashboard /></Guard>} />
+            <Route path="/seller/new" element={<Guard roles={["SELLER"]}><CreateListing /></Guard>} />
+            <Route path="/seller/listings/:id/dealers" element={<Guard roles={["SELLER"]}><DealerResults /></Guard>} />
+            <Route path="/seller/requests" element={<Guard roles={["SELLER"]}><MyRequests /></Guard>} />
+            <Route path="/requests/:id/payment" element={<Guard roles={["SELLER", "DEALER"]}><Payment /></Guard>} />
+
+            <Route path="/dealer" element={<Guard roles={["DEALER"]}><DealerDashboard /></Guard>} />
+            <Route path="/dealer/profile" element={<Guard roles={["DEALER"]}><DealerProfile /></Guard>} />
+
+            <Route path="/orders" element={<Guard roles={["SELLER", "DEALER"]}><Orders /></Guard>} />
+            <Route path="/profile" element={<Guard roles={["SELLER", "DEALER", "ADMIN"]}><Profile /></Guard>} />
+
+            <Route path="/admin" element={<Guard roles={["ADMIN"]}><AdminDashboard /></Guard>} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </main>
+        <footer className="footer">© PickWise – Connect and collect</footer>
       </AuthProvider>
     </BrowserRouter>
   );

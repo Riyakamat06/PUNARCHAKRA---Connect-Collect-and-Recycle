@@ -109,7 +109,7 @@ export default function RequestCard({ r, role, onChanged }) {
           <button className="secondary" disabled={busy} onClick={() => act("withdraw")}>Withdraw</button>
         )}
         {counter && <button className="secondary" onClick={() => toggle("chat")}>View counter-offer / chat</button>}
-        {!isDealer && (accepted || pickedUp) && !paid && !needsWeight && (
+        {!isDealer && pickedUp && !paid && !needsWeight && (
           <Link className="btn" to={`/requests/${id}/payment`}>Pay</Link>
         )}
         <button className="secondary" onClick={() => toggle("chat")}>Chat</button>
