@@ -6,6 +6,14 @@ import Loading from "../components/Loading";
 import ErrorMessage from "../components/ErrorMessage";
 import { DAYS, cap, rupee } from "../utils";
 
+// Approximate city centres, used when the dealer does not want to share the device location.
+const AREAS = [
+  { name: "Hubballi", latitude: 15.3647, longitude: 75.124 },
+  { name: "Dharwad", latitude: 15.4589, longitude: 75.0078 },
+  { name: "Belagavi", latitude: 15.8497, longitude: 74.4977 },
+  { name: "Bengaluru", latitude: 12.9716, longitude: 77.5946 },
+];
+
 export default function DealerProfile() {
   const { dealer, refresh } = useAuth();
   const [cats, setCats] = useState(null);
@@ -23,6 +31,28 @@ export default function DealerProfile() {
   const [ok, setOk] = useState("");
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+
+  const [locText, setLocText] = useState(dealer?.latitude != null ? "Saved location" : "");
+
+  const setPlace = (latitude, longitude, text) => {
+    setF((old) => ({ ...old, latitude, longitude }));
+    setLocText(text);
+  };
+
+  function useMyLocation() {
+    setErr("");
+    if (!navigator.geolocation) return setErr("This browser cannot share your location. Choose your area instead.");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => setPlace(pos.coords.latitude, pos.coords.longitude, "Current location"),
+      () => setErr("Could not get your location. Allow location access, or choose your area instead."),
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  }
+
+  function chooseArea(e) {
+    const a = AREAS.find((x) => x.name === e.target.value);
+    if (a) setPlace(a.latitude, a.longitude, a.name);
+  }
 
   useEffect(() => {
     getCategories()
@@ -42,8 +72,7 @@ export default function DealerProfile() {
     setOk("");
     const lat = Number(f.latitude), lon = Number(f.longitude), radius = Number(f.service_radius_km), cap_kg = Number(f.capacity_kg);
     if (!f.business_name.trim()) return setErr("Business name is required.");
-    if (f.latitude === "" || isNaN(lat) || lat < -90 || lat > 90) return setErr("Latitude must be between -90 and 90.");
-    if (f.longitude === "" || isNaN(lon) || lon < -180 || lon > 180) return setErr("Longitude must be between -180 and 180.");
+    if (f.latitude === "" || f.longitude === "") return setErr("Set your shop location: use your current location or choose your area.");
     if (!(radius > 0)) return setErr("Service radius must be more than 0 km.");
     if (!(cap_kg > 0)) return setErr("Capacity must be more than 0 kg.");
     if (f.open_days.length === 0) return setErr("Select at least one open day.");
@@ -90,15 +119,20 @@ export default function DealerProfile() {
 
       <label>Business name</label>
       <input value={f.business_name} onChange={set("business_name")} />
+      <label>Shop location</label>
+      <div className="row">
+        <button type="button" className="secondary" onClick={useMyLocation}>Use my current location</button>
+        <span className="muted">or</span>
+        <select style={{ maxWidth: 220 }} value="" onChange={chooseArea}>
+          <option value="">Choose your area...</option>
+          {AREAS.map((x) => (
+            <option key={x.name} value={x.name}>{x.name}</option>
+          ))}
+        </select>
+      </div>
+      {locText ? <div className="success">Location set: {locText}</div> : <p className="muted">No location set yet.</p>}
+
       <div className="grid">
-        <div>
-          <label>Latitude</label>
-          <input type="text" inputMode="decimal" value={f.latitude} onChange={set("latitude")} />
-        </div>
-        <div>
-          <label>Longitude</label>
-          <input type="text" inputMode="decimal" value={f.longitude} onChange={set("longitude")} />
-        </div>
         <div>
           <label>Service radius (km)</label>
           <input type="number" min="1" value={f.service_radius_km} onChange={set("service_radius_km")} />
