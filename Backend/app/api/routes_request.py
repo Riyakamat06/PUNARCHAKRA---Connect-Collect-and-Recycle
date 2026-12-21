@@ -281,7 +281,10 @@ def rate_dealer(request_id: int, body: RatingIn, user: dict = Depends(require_ro
 @router.get("/requests/{request_id}/messages")
 def get_messages(request_id: int, user: dict = Depends(current_user)):
     read_member_request(request_id, user)
-    return {"success": True, "messages": clean_all(core.list_messages(request_id, user["uid"]))}
+    messages = clean_all(core.list_messages(request_id, user["uid"]))
+    for m in messages:                       # counter_rate = same number as amount_per_kg (COUNTER messages)
+        m["counter_rate"] = m.get("amount_per_kg")
+    return {"success": True, "messages": messages}
 
 
 @router.post("/requests/{request_id}/messages", status_code=201)
@@ -295,7 +298,8 @@ def post_message(request_id: int, body: MessageIn, user: dict = Depends(require_
 @router.get("/requests/{request_id}/timeline")
 def get_timeline(request_id: int, user: dict = Depends(current_user)):
     read_member_request(request_id, user)
-    return {"success": True, "events": clean_all(core.get_timeline(request_id, user["uid"]))}
+    events = clean_all(core.get_timeline(request_id, user["uid"]))
+    return {"success": True, "events": events, "timeline": events}   # same list under both names
 
 
 # ---------------------------------------------------------------------------
