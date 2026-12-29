@@ -57,7 +57,7 @@ function OrderCard({ r, isDealer }) {
       <Stepper status={s} />
       <div className="row" style={{ marginTop: 10 }}>
         <button className="secondary" onClick={() => setOpen(!open)}>{open ? "Hide timeline" : "Show timeline"}</button>
-        {!isDealer && s === "PICKED_UP" && <Link className="btn" to={`/requests/${id}/payment`}>Go to payment</Link>}
+        {s === "PICKED_UP" && <Link className="btn" to={`/requests/${id}/payment`}>{isDealer ? "Record payment" : "Go to payment"}</Link>}
       </div>
       {open && <Timeline requestId={id} />}
       <div className="muted" style={{ marginTop: 6 }}>{fmtDate(r.created_at)}</div>
