@@ -28,6 +28,7 @@ from ..repository import repository as core
 from ..domain.models import Listing
 from ..errors import (InvalidCategory, InvalidPhotos, InvalidPickupDate,
                       InvalidRequest, NotFound, RoleNotAllowed)
+from ..errors import DuplicateListing
 from ..services.duplicate_service import ListingRecord, build_index, find_duplicate
 from ..services.ranking_service import rank_dealers
 from .deps import require_role
@@ -116,22 +117,21 @@ def create_listing(body: ListingIn, user: dict = Depends(only_seller)):
         category = repo.get_category_by_name(conn, domain.category)
         if not category or not category["is_active"]:
             raise InvalidCategory("This category is not available.", category=body.category)
-        # Duplicate check (a warning, never a block).
+        # Duplicate check: the same listing posted again within 24 hours is rejected.
         recent = [ListingRecord(r["listing_id"], r["seller_id"], r["category"], float(r["latitude"]),
                                 float(r["longitude"]), float(r["weight_kg"]), r["created_at"])
                   for r in repo.recent_listings(conn, user["uid"], config.DUPLICATE_WINDOW_HOURS)]
         duplicate = find_duplicate(build_index(recent), user["uid"], domain.category, domain.lat,
                                    domain.lon, domain.weight_kg, datetime.now())
+    if duplicate:
+        raise DuplicateListing("You already posted a very similar listing in the last 24 hours.",
+                               listing_id=duplicate.listing_id)
     # The listing and its photos are saved by Ananya's create_listing (one transaction + audit row).
     listing_id = core.create_listing(user["uid"], category["category_id"], domain.weight_kg,
                                      domain.lat, domain.lon, body.photos)
     with request_connection() as conn:
         repo.add_listing_extras(conn, listing_id, domain.search_km, domain.preferred_date, body.description)
         warnings = []
-        if duplicate:
-            warnings.append({"code": "POSSIBLE_DUPLICATE",
-                             "message": "You posted a very similar listing in the last 24 hours.",
-                             "listing_id": duplicate.listing_id})
         result = clean(repo.get_listing(conn, listing_id))
         result["photos"] = repo.list_listing_photos(conn, listing_id)
         return {"success": True, "listing": result, "warnings": warnings}

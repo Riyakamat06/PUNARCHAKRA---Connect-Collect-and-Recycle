@@ -73,9 +73,13 @@ def upload_photo(client, headers):
 
 def make_listing(client, headers, category="metal", weight=100, search_km=10, when=None, photos=1):
     paths = [upload_photo(client, headers) for _ in range(photos)]
-    r = client.post("/listings", headers=headers, json={
-        "category": category, "weight_kg": weight, "latitude": BASE_LAT, "longitude": BASE_LON,
-        "search_km": search_km, "preferred_date": str(when or tomorrow()), "photos": paths})
+    for nudge in range(40):          # a repeat of the same listing is rejected; move the pin ~110 m and retry
+        r = client.post("/listings", headers=headers, json={
+            "category": category, "weight_kg": weight, "latitude": BASE_LAT + 0.001 * nudge,
+            "longitude": BASE_LON, "search_km": search_km, "preferred_date": str(when or tomorrow()),
+            "photos": paths})
+        if r.status_code != 409 or r.json().get("code") != "DUPLICATE_LISTING":
+            break
     assert r.status_code == 201, r.text
     return r.json()["listing"]["listing_id"], r.json()
 

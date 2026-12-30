@@ -113,6 +113,11 @@ class Conflict(DomainError):
     http_status = 409
 
 
+class DuplicateListing(Conflict):
+    """The same seller posted the same listing again within 24 hours (BR duplicate rule)."""
+    code = "DUPLICATE_LISTING"
+
+
 class PaymentNotAllowed(Conflict):
     """Payment cannot be recorded yet (seller has not agreed, or admin review is pending)."""
     code = "PAYMENT_NOT_ALLOWED"

@@ -86,7 +86,8 @@ def audit(conn, actor_id, action, entity_type, entity_id=None, details=None):
 
 
 def list_audit(conn, limit=100):
-    return _all(conn, "SELECT * FROM audit_log ORDER BY log_id DESC LIMIT :n", n=limit)
+    return _all(conn, """SELECT a.*, u.name AS actor_name FROM audit_log a
+                         LEFT JOIN users u ON u.user_id = a.actor_id ORDER BY a.log_id DESC LIMIT :n""", n=limit)
 
 
 # ---------------------------------------------------------------------------

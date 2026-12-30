@@ -99,13 +99,16 @@ def test_photo_upload_rules(client):
                        ).json()["code"] == "INVALID_PHOTOS"
 
 
-def test_second_similar_listing_gets_a_duplicate_warning_but_is_saved(client):
+def test_second_similar_listing_is_rejected_as_a_duplicate(client):
     seller = register(client, "SELLER", "s@test.in")
     _, first = make_listing(client, seller, weight=100)
     assert first["warnings"] == []
-    _, second = make_listing(client, seller, weight=102)           # same 5 kg step
-    assert second["warnings"][0]["code"] == "POSSIBLE_DUPLICATE"
-    assert len(client.get("/listings", headers=seller).json()["listings"]) == 2
+    path = upload_photo(client, seller)
+    r = client.post("/listings", headers=seller, json={
+        "category": "metal", "weight_kg": 102, "latitude": BASE_LAT, "longitude": BASE_LON,
+        "search_km": 10, "preferred_date": str(tomorrow()), "photos": [path]})   # same 5 kg step
+    assert r.status_code == 409 and r.json()["code"] == "DUPLICATE_LISTING", r.text
+    assert len(client.get("/listings", headers=seller).json()["listings"]) == 1
 
 
 def test_only_the_owner_can_see_a_listing(client):

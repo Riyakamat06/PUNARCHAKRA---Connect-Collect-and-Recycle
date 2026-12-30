@@ -75,6 +75,18 @@ function VerifyDealer({ onDone }) {
   );
 }
 
+const WORDS = {
+  VERIFY_DEALER: "Verified a dealer",
+  CREATE_ADMIN: "Created an administrator",
+  CHANGE_WEIGHTS: "Changed ranking weights",
+  APPROVE_DEALER_WEIGHT: "Approved the dealer's weight",
+  CANCEL_PICKUP: "Cancelled the pickup",
+  CREATE_LISTING: "Created a listing",
+  CREATE_REQUEST: "Sent a request",
+  RECORD_PAYMENT: "Recorded a payment",
+};
+const say = (a) => WORDS[a] || String(a || "").toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+
 function AuditLog({ rows }) {
   return (
     <>
@@ -84,17 +96,15 @@ function AuditLog({ rows }) {
       {rows && rows.length > 0 && (
         <table>
           <thead>
-            <tr><th>#</th><th>Time</th><th>User</th><th>Action</th><th>Item</th><th>Details</th></tr>
+            <tr><th>Date and time</th><th>Done by</th><th>What happened</th><th>About</th></tr>
           </thead>
           <tbody>
             {rows.map((a) => (
               <tr key={a.log_id}>
-                <td>{a.log_id}</td>
-                <td>{String(a.created_at ?? "").replace("T", " ").slice(0, 19)}</td>
-                <td>{a.actor_id}</td>
-                <td>{a.action}</td>
-                <td>{a.entity_type} {a.entity_id || ""}</td>
-                <td>{a.details || ""}</td>
+                <td>{String(a.created_at ?? "").replace("T", " ").slice(0, 16)}</td>
+                <td>{a.actor_name || `User #${a.actor_id}`}</td>
+                <td>{say(a.action)}</td>
+                <td>{cap(String(a.entity_type || "").toLowerCase())}{a.entity_id ? ` #${a.entity_id}` : ""}</td>
               </tr>
             ))}
           </tbody>
